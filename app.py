@@ -17,6 +17,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 import core as k
+import exploration as e
 
 # Static styles and original CSS constellation illustration; no external assets or scripts.
 st.markdown("<style>"+Path(__file__).with_name("visual.css").read_text()+"</style>",unsafe_allow_html=True)
@@ -65,9 +66,9 @@ def go(page, **kw):
 
 
 PAGE_INFO = {
-    "用户首页": ("✧","从星牌探索到服务反馈，在此继续自己的旅程。"),
-    "星牌探索": ("✵","抽取三张星牌，从当前状态、潜在挑战与行动启发三个角度整理思绪。"),
-    "个人中心": ("◇","回看已保存的星牌解读，或继续过去的旅程。"),
+    "用户首页": ("✧","今晚，给自己留一刻星光。探索、倾听、行动，再回来看看变化。"),
+    "星牌探索": ("✵","选择星域与牌阵，亲手翻开三张星牌，找到属于此刻的思考角度。"),
+    "个人中心": ("◇","星轨档案 · 回看星牌、心情与行动复盘。"),
     "情绪树洞": ("☽","在这里自由选择 AI 陪伴，或申请人工客服。"),
     "我的工单": ("◈","追踪服务进度、反馈与评价。"),
     "服务工作台": ("✦","查看分配给自己的任务，接单、记录反馈并完成服务。"),
@@ -95,7 +96,7 @@ def show_report(body):
         return
     st.caption(obj.get("mode","报告") + " · 仅供反思")
     def part(field, extra=""):
-        return f'<div class="report-part {extra}"><strong>{escape(k.fields[field])}</strong><p>{escape(str(obj[field]))}</p></div>'
+        return f'<div class="report-part {extra}"><strong>{escape(dict(zip(("current_state","potential_challenge","action_guidance"),obj.get("positions",k.labels))).get(field,k.fields[field]))}</strong><p>{escape(str(obj[field]))}</p></div>'
     st.markdown(part("summary","report-summary")+
         '<div class="report-grid">'+''.join(part(f) for f in ("current_state","potential_challenge","action_guidance"))+'</div>'+
         part("reflection_question","report-reflection"),unsafe_allow_html=True)
@@ -149,14 +150,37 @@ def progress():
 
 
 def home():
-    x, rid, reports, room, t = progress()
-    with st.container(border=True):
-        st.markdown("#### 当前旅程")
+    card=e.daily(k.deck,a)
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.4" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    left,right=st.columns([1,1.15],gap="large")
+    with left:
+        st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
+        st.caption("每日灵感按日期生成，仅作反思提示。")
+    with right:
+        st.markdown("### 此刻的心情")
+        mood=st.radio("选择心情",e.MOODS,horizontal=True,key="mood_today")
+        if st.button("记录今日心情",use_container_width=True):
+            k.save_mood(a,mood);st.success("已记录，可前往星轨档案回顾")
+        st.markdown("### 你想探索什么？")
+        for col,topic in zip(st.columns(3),("学业","职业","人际关系")):
+            if col.button(topic,use_container_width=True,key="theme"+topic):
+                S.pop("draw",None);S.pop("body",None);S.pop("shuffle",None);S.pop("picked",None)
+                go("星牌探索", explore_topic=topic,cid=None,tid=None,journey_report=None)
+        for col,topic in zip(st.columns(3),("自我认知","情感探索","每日灵感")):
+            if col.button(topic,use_container_width=True,key="theme"+topic):
+                S.pop("draw",None);S.pop("body",None);S.pop("shuffle",None);S.pop("picked",None)
+                go("星牌探索", explore_topic=topic,cid=None,tid=None,journey_report=None)
+    with st.expander("继续我的服务旅程",expanded=True):
+        x, rid, reports, room, t = progress()
         _home_actions(x,rid,reports,room,t)
-    st.markdown("#### 我的档案")
-    for col,(label, count) in zip(st.columns(3),[("已存报告",len(reports)),("树洞会话",len(k.rooms(a))),("人工工单",len(k.tickets(a)))]):
-        col.metric(label,count)
-
+    st.markdown("### 我的星轨")
+    col1,col2,col3=st.columns(3)
+    col1.metric("星牌报告",len(reports))
+    col2.metric("心情记录",len(k.moods(a)))
+    col3.metric("行动计划",len(k.actions(a)))
+    if st.button("打开星轨档案",use_container_width=True):
+        go("个人中心")
+    
 def _home_actions(x,rid,reports,room,t):
     if t:
         st.info(f"当前工单 #{t['id']} · {states[t['state']]} · {k.display_name(t['w']) or '等待匹配'}")
@@ -186,52 +210,100 @@ def _home_actions(x,rid,reports,room,t):
 
 def explore():
     l,r=st.columns([1,2])
-    topic = l.selectbox("探索主题", k.topics)
-    q = r.text_input("想梳理的问题（选填）", max_chars=300) if private else r.selectbox("示例问题",["如何规划复习？","怎样分配时间？",""])
-    if "draw" not in S:
-        st.caption("从 24 张星牌中不重复抽取。每张牌提供一个观察角度。")
-    x = S.get("draw")
+    preferred=S.get("explore_topic","学业")
+    topic=l.selectbox("探索主题", k.topics,index=k.topics.index(preferred),key="topic_"+preferred)
+    questions={"学业":["如何规划复习？","怎样分配时间？"],"职业":["如何梳理职业选择？","如何准备一次尝试？"],"人际关系":["如何改善沟通？","如何表达自己的需求？"],"自我认知":["如何认识自己的优势？","如何安排休息？"],"情感探索":["怎样梳理自己的感受？","如何表达边界？"],"每日灵感":["今天可以尝试什么？","如何安排今天？"]}
+    q=r.text_input("想梳理的问题（选填）",max_chars=300) if private else r.selectbox("示例问题",questions[topic]+[""],key="question_"+topic)
+    spreads=list(e.SPREADS)
+    spread=st.selectbox("选择牌阵",spreads,index=spreads.index(e.TOPIC_SPREAD[topic]),key="spread_"+topic)
+    st.caption(" · ".join(e.SPREADS[spread])+"｜牌面用于启发自我反思，不预测结果。")
+    x=S.get("draw")
+    cfg=(topic,q,spread)
+    if S.get("shuffle_cfg")!=cfg:
+        S.shuffle_cfg=cfg;S.shuffle=e.shuffled(k.deck);S.picked=[]
+    if "shuffle" not in S:
+        S.shuffle=e.shuffled(k.deck);S.picked=[]
+    st.markdown("#### 星牌仪式 · 亲手选择")
+    method=st.radio("抽牌方式",["亲手选牌","快速抽取"],horizontal=True)
+    if method=="亲手选牌":
+        st.caption(f"已选 {len(S.picked)}/3 张：牌背朝上，每次重新洗牌位置都会变化。")
+        with st.container(key="deck_picker"):
+            for row in range(4):
+                for col,idx in zip(st.columns(6),range(row*6,(row+1)*6)):
+                    active=idx in S.picked
+                    if col.button(("✓ " if active else "✧ ")+str(idx+1),key=f"pick_{idx}",use_container_width=True,disabled=active or len(S.picked)==3,help="选择一张未揭晓的星牌"):
+                        S.picked=[*S.picked,idx];st.rerun()
+        a1,a2=st.columns(2)
+        if a1.button("重新洗牌",use_container_width=True):
+            S.shuffle=e.shuffled(k.deck);S.picked=[];st.rerun()
+        if a2.button("揭晓已选星牌",use_container_width=True,type="primary",disabled=len(S.picked)!=3):
+            x=k.draw(a,topic,q,[S.shuffle[i] for i in S.picked],spread)
+            S.shuffle=e.shuffled(k.deck);S.picked=[]
+            go("星牌探索",draw=x,body=None,cid=None,tid=None,journey_report=x["id"])
+    # Fast draw remains available for the classroom workflow.
+    if st.button("抽取三张星牌",use_container_width=True,icon=":material/auto_awesome:"):
+        x=k.draw(a,topic,q,spread=spread)
+        S.shuffle=e.shuffled(k.deck);S.picked=[]
+        go("星牌探索",draw=x,body=None,cid=None,tid=None,journey_report=x["id"])
+    positions=e.SPREADS[x.get("spread","通用三牌阵")] if x else e.SPREADS[spread]
     if x:
-        st.text("本轮 · " + x["topic"] + "  " + x["q"])
-    for j,(col,l,c) in enumerate(zip(st.columns(3), k.labels, x["cards"] if x else ["待揭晓"]*3)):
-        symbol = CARD_SYMBOLS.get(c,"✦")
-        accent = ["#93e5ff","#c4aaff","#ffcef4"][j]
-        meaning = k.deck.get(c,"抽牌后揭晓")
-        col.markdown(
-            f'<div class="star {"revealed" if x else "back"}" style="--cardaccent:{accent};--delay:{j*.14}s"><span class="star-position">{escape(l)}</span><div class="card-orbit" aria-hidden="true"><b>{symbol}</b></div><h3>{escape(c)}</h3><span class="meaning">{escape(meaning)}</span></div>',
-            unsafe_allow_html=True,
-        )
-    _,draw_col,_=st.columns([1,1.3,1])
-    if draw_col.button("重新抽取" if x else "抽取三张星牌",type="secondary" if x else "primary",use_container_width=True,icon=":material/auto_awesome:"):
-        x=k.draw(a, topic, q)
-        go("星牌探索", draw=x, body=None, cid=None, tid=None, journey_report=x["id"])
-    if not x:
-        return
+        st.text("本轮 · "+x["topic"]+"  "+x["q"]+" · "+x.get("spread","通用三牌阵"))
+    for j,(col,label,c) in enumerate(zip(st.columns(3),positions,x["cards"] if x else ["待揭晓"]*3)):
+        symbol=CARD_SYMBOLS.get(c,"✦")
+        accent=["#93e5ff","#c4aaff","#ffcef4"][j]
+        meaning=(e.family(c)+" · "+k.deck[c]) if x else "抽牌后揭晓"
+        col.markdown(f'<div class="star {"revealed" if x else "back"}" style="--cardaccent:{accent};--delay:{j*.19}s"><span class="star-position">{escape(label)}</span><div class="card-orbit" aria-hidden="true"><b>{symbol}</b></div><h3>{escape(c)}</h3><span class="meaning">{escape(meaning)}</span></div>',unsafe_allow_html=True)
+    with st.expander("星牌图鉴 · 四大星域 / 24 张原创星牌"):
+        for name,(symbol,cards) in e.FAMILIES.items():
+            st.markdown(f"**{symbol} {name}**")
+            for group in (cards[:3],cards[3:]):
+                for col,card in zip(st.columns(3),group):
+                    col.markdown(f'<div class="catalog-card"><b>{CARD_SYMBOLS[card]} {escape(card)}</b><small>{escape(k.deck[card])}</small></div>',unsafe_allow_html=True)
+    if not x:return
     if not S.body:
         if st.button("生成解读 / 同牌重试",type="primary",use_container_width=True):
-            try:
-                S.body = k.generate(a, x)
-            except ValueError:
-                st.error("生成失败，请用原牌重试")
-                return
+            try:S.body=k.generate(a,x)
+            except ValueError:st.error("生成失败，请用原牌重试");return
             st.rerun()
         return
     st.subheader("星牌解读")
     show_report(S.body)
     l,r=st.columns(2)
     saved=any(row["id"]==x["id"] for row in k.reports(a))
-    if saved:
-        l.success("已保存到个人中心")
+    if saved:l.success("已保存到个人中心")
     elif l.button("保存到个人中心",use_container_width=True):
-        k.save(a, x["id"], S.body)
-        st.rerun()
+        k.save(a,x["id"],S.body);st.rerun()
     if r.button("结束本轮，返回首页",use_container_width=True):
-        S.pop("draw",None); S.pop("body",None)
-        go("用户首页", cid=None, tid=None, journey_report=None)
-    bridge(x["id"], S.body)
+        S.pop("draw",None);S.pop("body",None);go("用户首页",cid=None,tid=None,journey_report=None)
+    if saved:
+        st.markdown("#### 把启发变成一个行动")
+        st.info(e.ACTIONS[x["cards"][-1]])
+        if not any(v["r"]==x["id"] for v in k.actions(a)):
+            if st.button("加入我的行动计划",use_container_width=True):
+                k.set_action(a,x["id"]);st.rerun()
+        else:st.success("已加入星轨档案，可以随后复盘")
+    bridge(x["id"],S.body)
 
 
 def archive():
+    st.markdown("### 心情轨迹与行动复盘")
+    st.caption("记录仅代表你自己的感受与尝试，不是心理评估；公开演示关闭或刷新会话后可能丢失。")
+    moods=k.moods(a);actions=k.actions(a)
+    c1,c2,c3=st.columns(3)
+    c1.metric("记录心情",len(moods))
+    c2.metric("行动计划",len(actions))
+    c3.metric("已复盘",sum(bool(row["review"]) for row in actions))
+    if moods:
+        st.dataframe(pd.DataFrame([{"日期":r["day"],"心情":r["mood"]} for r in moods]),hide_index=True,use_container_width=True)
+    for row in actions:
+        with st.container(border=True):
+            st.markdown(f"**{row['topic']} · {row['cards']}**")
+            st.write(row["action"])
+            if row["review"]:st.caption("上次复盘："+row["review"])
+            review=st.radio("我的行动复盘",e.REVIEWS,horizontal=True,key="review"+row["r"])
+            if st.button("保存复盘",key="save_review"+row["r"]):
+                k.review_action(a,row["r"],review);st.rerun()
+    st.markdown("### 历史星牌报告")
     date = st.text_input("按 UTC 日期查找，例如 2026-12，也可留空") if private else ""
     rows = k.reports(a, date)
     st.caption(
@@ -292,6 +364,8 @@ def chat():
     with chat_col:
         st.markdown("#### AI 陪伴")
         st.caption("实时 AI 对话" if k.is_online() else "离线情境案例 · 无需 API，可连续选择问题体验对话。回复为预设演示，不是真实模型生成。")
+        style=st.radio("选择陪伴风格",list(e.STYLES),horizontal=True,key="style_"+str(c))
+        st.caption(e.STYLES[style])
         history=k.history(a,c)
         if not history: st.caption("还没有对话，选择一句示例开始交流。")
         for q, b in history:
@@ -300,7 +374,7 @@ def chat():
         with st.form("talk" + str(c), clear_on_submit=True):
             q = st.text_input("这一刻你想聊什么？", max_chars=500) if private else st.selectbox("选择演示案例",list(k.DEMO_DIALOGUES))
             if st.form_submit_button("发送",type="primary") and q:
-                k.chat(a, c, q)
+                k.chat(a, c, q, style)
                 st.rerun()
     with service_col:
         st.subheader("人工客服")
@@ -543,12 +617,12 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.3" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.4" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
         with left:
-            st.markdown(f'<div class="login-hero"><h1>赛博星牌</h1><p>从三张牌开始，给自己一个整理思绪的夜晚。</p><div class="login-art">{astral_art()}</div></div>',unsafe_allow_html=True)
+            st.markdown(f'<div class="login-hero"><h1>赛博星牌</h1><p>在星光之间，探索此刻、整理思绪、找回行动的勇气。</p><div class="login-art">{astral_art()}</div></div>',unsafe_allow_html=True)
         with right:
             st.markdown('<div class="login-panel"><h2>进入天机阁</h2><p>选择业务角色，开启星牌探索或进入服务工作台。</p></div>',unsafe_allow_html=True)
             with st.form("login"):

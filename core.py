@@ -3,6 +3,7 @@ import upgrade
 import sqlite3, time, secrets, hashlib, hmac, os, json, re
 from contextlib import contextmanager
 import requests
+import exploration as e
 
 DB = "demo.sqlite"
 topics = "学业 职业 人际关系 自我认知 情感探索 每日灵感".split()
@@ -109,6 +110,8 @@ def init(seed=True):
             d.execute("pragma user_version=2")
         if v < 3:
             upgrade.migrate(d)
+        d.execute("create table if not exists mood_log(u text references accounts, day text, mood text, primary key(u,day))")
+        d.execute("create table if not exists action_log(r text primary key references reports, u text references accounts, action text, created real, review text, reviewed real)")
 
 
 def _new_account(d, name, p, confirm, role):
@@ -206,21 +209,22 @@ def model(task, payload):
         raise ValueError("模型暂不可用，请重试") from None
 
 
-def draw(a, topic, q):
+def draw(a, topic, q, chosen=None, spread='通用三牌阵'):
     with tx() as d:
         guard(d, a, "user")
         check(topic in topics)
         if crisis(q):
             raise ValueError(helptext)
+        check(spread in e.SPREADS)
+        if chosen is not None:
+            check(len(chosen)==3 and len(set(chosen))==3 and all(card in deck for card in chosen))
         return dict(
             id=secrets.token_hex(12),
             u=a,
             topic=topic,
             q=q,
-            cards=[
-                r[0]
-                for r in d.execute("select name from cards order by random() limit 3")
-            ],
+            cards=list(chosen) if chosen is not None else e.shuffled(deck)[:3],
+            spread=spread,
         )
 
 
@@ -260,14 +264,17 @@ def generate(a, x):
         guard(d, a, "user")
         check(x["u"] == a)
     cards = [k + " · " + deck[k] for k in x["cards"]]
+    spread = x.get("spread", "通用三牌阵")
+    positions = e.SPREADS[spread]
     if is_online():
         out = json.loads(
             model(
-                report_task,
+                report_task if spread=="通用三牌阵" else report_task+" 按输入牌阵的三个位置依次组织三个正文段落；只使用原五个英文键。",
                 {
                     "topic": x["topic"],
                     "question": x["q"],
-                    "cards": dict(zip(labels, cards)),
+                    **({"spread":spread} if spread!="通用三牌阵" else {}),
+                    "cards": dict(zip(positions, cards)),
                 },
             )
         )
@@ -283,14 +290,14 @@ def generate(a, x):
     else:
         first, second, last = [deck[c] for c in x["cards"]]
         out = dict(
-            summary=f"{x['topic']}探索：从「{first}」出发，留意「{second}」带来的难点，尝试「{last}」。",
-            current_state=f"{cards[0]}。你或许在思考怎样{first}，可以先记下眼前的事实。",
-            potential_challenge=f"{cards[1]}。如果需要{second}，时间或精力可能是限制。",
-            action_guidance=f"{cards[2]}。为「{last}」留出十分钟，写下一件今天能试的小事。",
+            summary=f"{x['topic']} · {spread}：先用「{first}」观察现状，再从「{second}」寻找另一种视角，最后把「{last}」变成一个小行动。三张牌是一组反思提示，并不是对现实的判断。",
+            current_state=f"{cards[0]}。围绕「{x['topic']}」，{e.ACTIONS[x['cards'][0]]}",
+            potential_challenge=f"{cards[1]}。从另一角度审视当前情境：{e.ACTIONS[x['cards'][1]]}",
+            action_guidance=f"{cards[2]}。{e.ACTIONS[x['cards'][2]]}",
             reflection_question=f"明天回看这次{x['topic']}尝试，你希望注意到什么变化？",
         )
     body = json.dumps(
-        dict(out, mode="在线生成" if is_online() else "离线模拟"), ensure_ascii=False
+        dict(out, mode="在线生成" if is_online() else "离线模拟", **({"spread":spread,"positions":positions} if spread!="通用三牌阵" else {})), ensure_ascii=False
     )
     with tx() as d:
         d.execute(
@@ -329,6 +336,7 @@ def delete(a, i):
                 (a, i),
             ).rowcount
         )
+        d.execute("delete from action_log where r=? and u=?", (i,a))
         d.execute(
             "delete from messages where c in (select id from rooms where r=?)", (i,)
         )
@@ -394,7 +402,8 @@ def end(a, c, close=False):
         )
 
 
-def chat(a, c, q):
+def chat(a, c, q, style='温柔倾听'):
+    check(style in e.STYLES)
     with tx() as d:
         x = own(d, a, c)
         check(not x["closed"] and q.strip())
@@ -410,12 +419,10 @@ def chat(a, c, q):
         reply = helptext
     elif is_online():
         reply = "AI · " + model(
-            "你是赛博小道士，简短共情并提一个开放问题。", [s, prev, q]
+            "你是赛博小道士，简短共情并提一个开放问题。"+(e.STYLES[style] if style!="温柔倾听" else ""), [s, prev, q]
         )
     else:
-        reply = "离线案例 · " + DEMO_DIALOGUES.get(q, (
-            "关于「" + s + "」，" if s else ""
-        ) + ("你愿意先选一个今天能做的小步骤吗？" if prev else "此刻最想先理清哪件事？"))
+        reply = "离线案例 · " + (DEMO_DIALOGUES.get(q, e.offline_followup(style,s,prev,q)) if style=="温柔倾听" else e.offline_followup(style,s,prev,q))
     with tx() as d:
         check(dict(own(d, a, c)) == dict(x))
         d.execute("insert into messages(c,question,reply) values(?,?,?)", (c, q, reply))
@@ -669,3 +676,33 @@ def stats(a, days=30):
 
         return metrics, grouped("topic"), grouped("date(ts,'unixepoch')")
 
+
+def save_mood(a, mood):
+    check(mood in e.MOODS)
+    with tx() as d:
+        guard(d,a,"user")
+        d.execute("insert into mood_log values(?,date('now'),?) on conflict(u,day) do update set mood=excluded.mood",(a,mood))
+
+def moods(a):
+    with tx() as d:
+        guard(d,a,"user")
+        return d.execute("select day,mood from mood_log where u=? order by day desc",(a,)).fetchall()
+
+def set_action(a, rid):
+    with tx() as d:
+        guard(d,a,"user")
+        report=d.execute("select cards from reports where id=? and u=? and deleted=0 and body is not null",(rid,a)).fetchone()
+        check(report)
+        action=e.ACTIONS[report["cards"].split()[-1]]
+        d.execute("insert or ignore into action_log(r,u,action,created) values(?,?,?,?)",(rid,a,action,time.time()))
+
+def review_action(a,rid,review):
+    check(review in e.REVIEWS)
+    with tx() as d:
+        guard(d,a,"user")
+        check(d.execute("update action_log set review=?,reviewed=? where r=? and u=?",(review,time.time(),rid,a)).rowcount)
+
+def actions(a):
+    with tx() as d:
+        guard(d,a,"user")
+        return d.execute("select l.*,p.topic,p.cards from action_log l join reports p on p.id=l.r where l.u=? and p.deleted=0 order by l.created desc",(a,)).fetchall()

@@ -167,3 +167,19 @@ h2,h3,h4{letter-spacing:.02em;color:#e6f0ff}
 .star.back .card-orbit b{color:var(--cardaccent);text-shadow:0 0 25px var(--cardaccent)}
 @media(max-width:760px){.login-hero{min-height:340px}.login-hero .login-art{top:82px;width:min(265px,90%);max-height:251px}.homehead .homeart{width:150px;height:150px;opacity:.4;right:-9px}.star{max-width:240px;min-height:264px}.skip-intro{top:58px;right:14px}.astral-card i{font-size:clamp(16px,5vw,34px)}}
 @media(prefers-reduced-motion:reduce){.astral-dial,.astral-ring::after,.intro-core .astral-card{animation:none!important}}
+
+/* V3.4 consumer journey, constellation catalog */
+.daily-star{position:relative;min-height:280px;text-align:center;padding:22px;border:1px solid #8e8be7;border-radius:24px;background:radial-gradient(ellipse at 50% 40%,#5f4ca86b,transparent 65%),linear-gradient(150deg,#111c3f,#16152d);box-shadow:0 0 26px #8f75f331,inset 0 0 35px #9e84f315;overflow:hidden}
+.daily-star:before{content:"";position:absolute;left:50%;top:40%;width:140px;height:140px;border:1px solid #cab7ff66;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+.daily-star span{color:#cbbdff;letter-spacing:.12em;font-size:.82rem}
+.daily-star .daily-symbol{position:relative;font-size:66px;color:#ded4ff;text-shadow:0 0 26px #a593ff;margin:18px auto 7px}
+.daily-star h2{margin:4px 0;color:#f9f1ff;font-size:1.7rem}
+.daily-star p{color:#c9c2f4;margin:0 0 12px}
+.daily-star small{font-size:.86rem;color:#d4dfed}
+.catalog-card{background:linear-gradient(145deg,#142848,#191633);border:1px solid #52648d;border-radius:12px;padding:12px;margin:3px 0;color:#ddd9ff;min-height:70px}
+.catalog-card b{display:block;color:#bfe4ff;letter-spacing:.05em}
+.catalog-card small{display:block;color:#c9cce8;margin-top:5px}
+.st-key-deck_picker button{min-height:72px!important;aspect-ratio:1.25;background:radial-gradient(ellipse at 48% 45%,#56447b99,transparent 70%),repeating-linear-gradient(135deg,#27355970 0 1px,transparent 1px 12px),linear-gradient(160deg,#19264b,#11192e)!important;border:1px solid #8d7db9!important;border-radius:13px!important;box-shadow:inset 0 0 14px #b3a0ff3b;color:#e1d5ff!important;text-shadow:0 0 9px #a78bf9}
+.st-key-deck_picker button:hover{transform:translateY(-3px);border-color:#cbbdff!important;box-shadow:0 0 20px #9f85fc66}
+.st-key-deck_picker button:disabled{opacity:.55}
+@media(prefers-reduced-motion:reduce){.st-key-deck_picker button{transition:none!important;transform:none!important}}
