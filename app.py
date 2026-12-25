@@ -10,24 +10,60 @@ except StreamlitSecretNotFoundError:
 if "_db" not in st.session_state:
     st.session_state["_db"]=sqlite3.connect(":memory:",check_same_thread=False)
 private=cloud_config.configure(settings,st.session_state["_db"])
-import panels, base64, datetime as dt
+import panels, base64, datetime as dt, ast
+from html import escape
 from pathlib import Path
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 import core as k
 
-st.warning(("受限演示配置 · 请确认平台已限制访问" if private else "公开演示配置 · 固定示例 · 离线")+" ｜ 仅限虚构内容，禁止真实密码或个人信息。每个连接独立，刷新或云端重启可能清空数据。")
-st.markdown(
-    """<style>
-.stApp{background: radial-gradient(ellipse at 80% 0%,#142e5f,transparent 55%),#080d20}
-.block-container{max-width:1120px;padding-top:4rem}
-.star{background:radial-gradient(circle at center,#123967,#101632);border:1px solid #366992;border-radius:18px;text-align:center;padding:24px 4px;color:#99e9ef;letter-spacing:2px}
-.star b{font-size:50px;display:block;margin:18px;color:#ccbaff}
-h1{letter-spacing:3px} [data-testid=stMetric]{background:#171e3b;border-radius:14px;padding:15px}
-</style>""",
-    unsafe_allow_html=True,
-)
+st.markdown("""
+<style>
+.stApp {background:radial-gradient(ellipse at 90% 0%,#163565 0%,transparent 45%),#090e20}
+.block-container{max-width:1140px;padding-top:3.8rem;padding-bottom:3.5rem}
+[data-testid=stSidebar]{background:linear-gradient(165deg,#171b36,#10152b)}
+[data-testid=stSidebar] h1{letter-spacing:1px;font-size:1.6rem}
+[data-testid=stVerticalBlock]{gap:.8rem}
+[data-testid=stMetric]{background:linear-gradient(135deg,#1a2544,#141b32);border:1px solid #354563;border-radius:14px;padding:14px 16px}
+[data-testid=stMetricValue]{font-size:1.85rem}
+[data-testid=stCaptionContainer]{color:#b4bfd5}
+[data-testid=stButton] button{border-radius:9px;min-height:42px}
+h1{letter-spacing:1px;font-size:2.2rem!important}
+h2,h3{letter-spacing:.2px}
+.modebar-note{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;padding:11px 14px;background:#19243b;border:1px solid #3b527b;border-radius:10px;color:#cdd9ea;font-size:.82rem;line-height:1.5}
+.modebar-note strong{color:#9ce0e0;white-space:nowrap}
+.journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin:8px 0 16px}
+.jstep{border:1px solid #34415e;background:#121a31;padding:12px 10px;border-radius:12px;min-height:88px}
+.jstep strong{display:block;color:#e2eafd;font-size:15px;line-height:1.4;margin-top:4px}
+.jstep small{color:#9cacc8;font-size:12px}
+.jstep.active{border:1px solid #a88cff;background:linear-gradient(145deg,#38305c,#202b4d);box-shadow:0 0 18px #a88cff26}
+.jstep.active small{color:#e2d5ff}
+.jstep.complete{border-color:#39776b;background:#142d35}
+.jstep.complete small{color:#9ce2cc}
+.jstep.skipped{opacity:.8}
+.jstep.cancelled{border-color:#936a75;background:#382638}
+.star{background:radial-gradient(circle at 50% 35%,#193f70,#111a34 70%);border:1px solid #426b99;border-radius:18px;text-align:center;padding:14px 10px;color:#b3e7ed;letter-spacing:1px}
+.star b{font-size:38px;line-height:1.25;display:block;margin:8px;color:#d4c4ff}
+.star h3{font-size:1.5rem!important;padding:0;margin:8px 0}
+.star .meaning{color:#d3def1;font-size:.9rem}
+.report-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:.6rem 0}
+.report-part{padding:14px 16px;border-radius:12px;background:#151f36;border:1px solid #35496b;overflow-wrap:anywhere}
+.report-part strong{display:block;color:#b6e3ed;margin-bottom:7px}
+.report-part p{margin:0;line-height:1.65;color:#e1e9f7;white-space:pre-wrap;font-size:.95rem}
+.report-summary{border-left:3px solid #8acbda;background:#192c43}
+.report-reflection{border-left:3px solid #a88cff}
+.ticket-status{display:inline-block;padding:5px 10px;border-radius:20px;background:#2c3356;color:#e3d9ff;border:1px solid #8075bd;font-size:.82rem}
+.ticket-status.done{background:#16443b;border-color:#4eaa91;color:#c0f5e6}
+.ticket-status.cancelled{background:#432e3b;border-color:#a76e86;color:#ffd0d9}
+.event-line{border-left:2px solid #506991;padding:4px 0 12px 15px;margin:0 0 0 6px;overflow-wrap:anywhere}
+.event-line strong{color:#bde5ef}.event-line small{display:block;color:#b4bfd5;margin-top:3px}
+@media(max-width:760px){.block-container{padding-left:1rem;padding-right:1rem}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.report-grid{grid-template-columns:1fr}.star{padding:10px}.jstep{min-height:70px}h1{font-size:1.8rem!important}}
+</style>
+""",unsafe_allow_html=True)
+mode = "受限演示 · 请确认平台访问限制" if private else "公开演示 · 离线"
+if k.is_online(): mode += " · 内容将发送给已配置供应商"
+st.markdown(f'<div class="modebar-note"><strong>{escape(mode)}</strong><span>仅用虚构内容，不输入真实密码或个人资料。连接独立，刷新可能清空数据。仅供成人娱乐与反思，非诊疗或预测。</span></div>',unsafe_allow_html=True)
 k.init()
 S = st.session_state
 
@@ -43,22 +79,27 @@ def show_report(body):
         st.caption("旧版报告 · 分享前请核对正文节选")
         st.text(body)
         return
-    st.caption(obj["mode"] + " · 仅供反思")
-    for field, label in k.fields.items():
-        st.markdown("**" + label + "**")
-        st.text(obj[field])
+    st.caption(obj.get("mode","报告") + " · 仅供反思")
+    def part(field, extra=""):
+        return f'<div class="report-part {extra}"><strong>{escape(k.fields[field])}</strong><p>{escape(str(obj[field]))}</p></div>'
+    st.markdown(part("summary","report-summary")+
+        '<div class="report-grid">'+''.join(part(f) for f in ("current_state","potential_challenge","action_guidance"))+'</div>'+
+        part("reflection_question","report-reflection"),unsafe_allow_html=True)
 
 
 def bridge(i, body):
+    st.markdown("#### 下一步 · 自愿协同")
+    st.caption("仅共享下方选定摘要；拒绝共享也能继续对话。")
     s = st.selectbox("摘要预览",[k.preview(body),"我想梳理学习计划"],key="preview"+i) if not private else st.text_area(
         "树洞摘要预览 · 可修改，仅本次会话使用",
         k.preview(body),
         max_chars=300,
         key="ai" + i,
     )
-    if st.button("同意共享并进入树洞", key="yes" + i):
+    l,r=st.columns(2)
+    if l.button("同意共享并进入树洞", key="yes" + i,type="primary",use_container_width=True):
         go("情绪树洞", cid=k.room(a, i, s), tid=None, journey_report=i)
-    if st.button("拒绝共享，独立对话", key="no" + i):
+    if r.button("拒绝共享，独立对话", key="no" + i,use_container_width=True):
         go("情绪树洞", cid=k.room(a, i), tid=None, journey_report=i)
 
 
@@ -82,17 +123,28 @@ def progress():
     t = next((t for t in k.tickets(a) if t["id"] == S.get("tid") and room and t["c"] == room["id"]),None)
     labels = ["需求识别", "智能解读", "自愿协同", "人工履约", "用户评价"]
     step = (5 if t and t["state"] == "done" and t["score"] else 4 if t and t["state"] == "done" else 3 if t else 2 if room
-            else 1 if rid in reports or (x and S.get("body")) else 0)
-    for j, col in enumerate(st.columns(5)):
+            else 2 if rid in reports or (x and S.get("body")) else 1 if x else 0)
+    parts=[]
+    for j,label in enumerate(labels):
         skipped = room and rid is None and j < 2
-        status = "跳过" if skipped else "已取消" if t and t["state"]=="cancelled" and j==3 else "✓ 完成" if j < step else "当前" if j == step else "待选"
-        col.caption(status + " · " + labels[j])
+        status = "跳过" if skipped else "已取消" if t and t["state"]=="cancelled" and j==3 else "✓ 完成" if j < step else "当前步骤" if j == step else "待选"
+        cls = "skipped" if skipped else "cancelled" if status == "已取消" else "complete" if j < step else "active" if j==step else ""
+        parts.append(f'<div class="jstep {cls}"><small>{escape(status)}</small><strong>{escape(label)}</strong></div>')
+    st.markdown('<div class="journey">'+''.join(parts)+'</div>',unsafe_allow_html=True)
     return x, rid, reports, room, t
 
 
 def home():
     st.write("从一次提问到一次反馈，让每一步自主可选。")
     x, rid, reports, room, t = progress()
+    with st.container(border=True):
+        st.markdown("#### 当前旅程")
+        _home_actions(x,rid,reports,room,t)
+    st.markdown("#### 我的档案")
+    for col,(label, count) in zip(st.columns(3),[("已存报告",len(reports)),("树洞会话",len(k.rooms(a))),("人工工单",len(k.tickets(a)))]):
+        col.metric(label,count)
+
+def _home_actions(x,rid,reports,room,t):
     if t:
         st.info(f"当前工单 #{t['id']} · {states[t['state']]} · {t['w'] or '等待匹配'}")
         if st.button("查看当前工单",type="primary"):
@@ -112,14 +164,12 @@ def home():
         go("星牌探索")
     if st.button("直接开启独立树洞"):
         independent()
-    st.divider()
-    for col,(label, count) in zip(st.columns(3),[("已存报告",len(reports)),("树洞会话",len(k.rooms(a))),("人工工单",len(k.tickets(a)))]):
-        col.metric(label,count)
 
 
 def explore():
-    topic = st.selectbox("探索主题", k.topics)
-    q = st.text_input("想梳理的问题（选填）", max_chars=300) if private else st.selectbox("示例问题",["如何规划复习？","怎样分配时间？",""])
+    l,r=st.columns([1,2])
+    topic = l.selectbox("探索主题", k.topics)
+    q = r.text_input("想梳理的问题（选填）", max_chars=300) if private else r.selectbox("示例问题",["如何规划复习？","怎样分配时间？",""])
     if st.button("重新抽取" if "draw" in S else "抽取三张星牌", type="primary"):
         x=k.draw(a, topic, q)
         go("星牌探索", draw=x, body=None, cid=None, tid=None, journey_report=x["id"])
@@ -132,13 +182,13 @@ def explore():
         st.columns(3), k.labels, x["cards"] if x else ["待揭晓"] * 3, "☾✧☼"
     ):
         col.markdown(
-            f'<div class="star">{l}<b>{g}</b><h3>{c}</h3>{k.deck.get(c,"✦")}</div>',
+            f'<div class="star">{l}<b>{g}</b><h3>{c}</h3><span class="meaning">{k.deck.get(c,"✦")}</span></div>',
             unsafe_allow_html=True,
         )
     if not x:
         return
     if not S.body:
-        if st.button("生成解读 / 同牌重试"):
+        if st.button("生成解读 / 同牌重试",type="primary",use_container_width=True):
             try:
                 S.body = k.generate(a, x)
             except ValueError:
@@ -146,11 +196,16 @@ def explore():
                 return
             st.rerun()
         return
+    st.subheader("星牌解读")
     show_report(S.body)
-    if st.button("保存到个人中心"):
+    l,r=st.columns(2)
+    saved=any(row["id"]==x["id"] for row in k.reports(a))
+    if saved:
+        l.success("已保存到个人中心")
+    elif l.button("保存到个人中心",use_container_width=True):
         k.save(a, x["id"], S.body)
-        st.success("已保存")
-    if st.button("结束本轮，返回首页"):
+        st.rerun()
+    if r.button("结束本轮，返回首页",use_container_width=True):
         S.pop("draw",None); S.pop("body",None)
         go("用户首页", cid=None, tid=None, journey_report=None)
     bridge(x["id"], S.body)
@@ -181,16 +236,18 @@ def archive():
 
 
 def chat():
-    if st.button("新建独立会话"):
-        independent()
     data = {r["id"]: r for r in k.rooms(a)}
     if not data:
+        st.info("还没有树洞会话。")
+        if st.button("新建独立会话",type="primary"): independent()
         return
     current = S.get("cid")
-    c = st.selectbox("切换会话", list(data),
+    left,right=st.columns([2,1],vertical_alignment="bottom")
+    c = left.selectbox("切换会话", list(data),
         index=list(data).index(current) if current in data else 0,
         format_func=lambda i: f"星夜 #{i}" + (" · 已结束" if data[i]["closed"] else ""),
         key=f"room_choice_{current}")
+    if right.button("新建独立会话",use_container_width=True): independent()
     if c != current:
         S.pop("draw", None); S.pop("body", None)
         linked = [t for t in k.tickets(a) if t["c"] == c]
@@ -207,40 +264,46 @@ def chat():
     elif not r["summary"]:
         st.caption("独立对话 · 未共享报告摘要。")
     if r["summary"]:
-        st.text("已授权 AI · " + r["summary"])
+        st.info("已授权 AI · " + r["summary"])
         if st.button("撤回 AI 授权"):
             k.end(a, c)
             st.rerun()
-    for q, b in k.history(a, c):
-        st.chat_message("user").text(q)
-        st.chat_message("assistant").text(b)
-    with st.form("talk" + str(c), clear_on_submit=True):
-        q = st.text_input("这一刻你想聊什么？", max_chars=500) if private else st.selectbox("模拟对话",["我在准备考试","想安排一周计划"])
-        if st.form_submit_button("发送") and q:
-            k.chat(a, c, q)
-            st.rerun()
-    st.subheader("人工服务")
-    active = next((t for t in k.tickets(a) if t["c"]==c and t["state"] not in ("done","cancelled")),None)
-    if active:
-        st.info(f"在办工单 #{active['id']} · {states[active['state']]}")
-        if st.button("查看在办工单"):
-            go("我的工单",tid=active["id"])
-    else:
-        st.caption("本会话暂无在办工单，可发起申请。")
-    st.caption(
-        "按在线排班受理，无固定值守时间。同会话仅限一张在办单，结束后可再次申请，无法保证即时回复。"
-    )
-    if not active:
-        with st.form(f"human{c}", clear_on_submit=True):
-            cat = st.selectbox("类别", k.cats)
-            s = st.text_area("仅向本单负责人提供以下文字", max_chars=300) if private else st.selectbox("授权摘要",["希望制定一份复习计划","想安排休息时间"])
-            ok = st.checkbox("我单独授权人工服务读取上述摘要")
-            if st.form_submit_button("确认申请"):
-                if not ok or not s.strip():
-                    st.warning("请填写摘要并确认独立授权")
-                else:
-                    tid=k.apply(a, c, cat, s, ok)
-                    go("我的工单",tid=tid)
+    chat_col, service_col=st.columns([1,1],gap="large")
+    with chat_col:
+        st.markdown("#### 对话记录")
+        history=k.history(a,c)
+        if not history: st.caption("还没有对话，选择一句示例开始交流。")
+        for q, b in history:
+            st.chat_message("user").text(q)
+            st.chat_message("assistant").text(b)
+        with st.form("talk" + str(c), clear_on_submit=True):
+            q = st.text_input("这一刻你想聊什么？", max_chars=500) if private else st.selectbox("模拟对话",["我在准备考试","想安排一周计划"])
+            if st.form_submit_button("发送",type="primary") and q:
+                k.chat(a, c, q)
+                st.rerun()
+    with service_col:
+        st.subheader("人工服务")
+        active = next((t for t in k.tickets(a) if t["c"]==c and t["state"] not in ("done","cancelled")),None)
+        if active:
+            st.info(f"在办工单 #{active['id']} · {states[active['state']]}")
+            if st.button("查看在办工单"):
+                go("我的工单",tid=active["id"])
+        else:
+            st.caption("本会话暂无在办工单，可发起申请。")
+        st.caption(
+            "按在线排班受理，无固定值守时间。同会话仅限一张在办单，结束后可再次申请，无法保证即时回复。"
+        )
+        if not active:
+            with st.form(f"human{c}", clear_on_submit=True):
+                cat = st.selectbox("类别", k.cats)
+                s = st.text_area("仅向本单负责人提供以下文字", max_chars=300) if private else st.selectbox("授权摘要",["希望制定一份复习计划","想安排休息时间"])
+                ok = st.checkbox("我单独授权人工服务读取上述摘要")
+                if st.form_submit_button("确认申请",type="primary",use_container_width=True):
+                    if not ok or not s.strip():
+                        st.warning("请填写摘要并确认独立授权")
+                    else:
+                        tid=k.apply(a, c, cat, s, ok)
+                        go("我的工单",tid=tid)
     if st.button("结束并清空会话"):
         k.end(a, c, True)
         st.rerun()
@@ -254,6 +317,32 @@ states = dict(
     done="已完成",
     cancelled="已取消",
 )
+
+
+actions={"accept":"接单","process":"提交反馈","finish":"服务完成","rate":"用户评价","cancel":"取消申请","revoke":"撤回授权"}
+role_names={"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}
+
+def reason_label(reason):
+    if not reason or "排序 " not in reason:
+        return actions.get(reason,reason or "")
+    head,raw=reason.split("排序 ",1)
+    try:
+        candidates=ast.literal_eval(raw)
+        ranking="、".join(f"{name}（{load} 单，{utc(last) if last else '未分配过'}）" for name,load,last in candidates)
+        return head+"排序："+ranking
+    except (ValueError,TypeError,SyntaxError):
+        return reason
+
+def show_timeline(i):
+    with st.expander("流转时间线",expanded=True):
+        events=k.timeline(a,i)
+        if not events:
+            st.caption("历史合成样本，未记录派单快照；不以当前负荷反推。")
+        for e in events:
+            title=actions.get(e["action"],e["action"])
+            move=f" · {e['old'] or '未分配'} → {e['new']}" if e["new"] and e["new"]!=e["old"] else ""
+            note=reason_label(e["reason"]) if role!="user" and e["reason"] and e["reason"]!=e["action"] else ""
+            st.markdown(f'<div class="event-line"><strong>{escape(title+move)}</strong><small>{escape(utc(e["ts"]))}</small>'+ (f'<small>{escape(note)}</small>' if note else "")+'</div>',unsafe_allow_html=True)
 
 
 def orders():
@@ -290,27 +379,22 @@ def orders():
         s = x["state"]
 
         def act(label, action, v=None):
-            if st.button(label, key=action + str(i)):
+            if st.button(label, key=action + str(i),type="primary" if action in ("accept","process","finish","rate") else "secondary"):
                 k.change(a, i, action, v)
                 st.rerun()
 
         with st.container(border=True):
-            st.subheader(f"#{i} · {x['cat']} · {states[s]} · {x['w'] or '排队中'}")
-            st.caption(f"申请 {utc(x['ts'])} ｜ 首次接单 {utc(x['accepted'])} ｜ 完成 {utc(x['done'])}")
-            with st.expander("流转时间线", expanded=True):
-                events=k.timeline(a,i)
-                if not events:
-                    st.caption("历史合成样本，未记录派单快照；不以当前负荷反推。")
-                for e in events:
-                    st.text(f"{utc(e['ts'])} · {e['action']}"+(f" · {e['old'] or '未分配'} → {e['new']}" if e['new'] and e['new']!=e['old'] else ""))
-                    if role!="user" and e["reason"]:
-                        st.caption(e["reason"])
+            st.markdown(f'<span class="ticket-status {escape(s)}">{escape(states[s])}</span>',unsafe_allow_html=True)
+            st.subheader(f"工单 #{i} · {x['cat']}")
+            st.caption(f"负责人：{x['w'] or '等待匹配'} ｜ 申请 {utc(x['ts'])}")
+            if x["accepted"]: st.caption(f"首次接单 {utc(x['accepted'])} ｜ 完成 {utc(x['done'])}")
             if role in ("user", "staff"):
-                st.text(x["summary"] or "授权已撤回")
+                st.markdown("**本单授权摘要**")
+                st.write(x["summary"] or "授权已撤回")
                 if x["reply"]:
-                    st.text("工作人员回复 · " + x["reply"])
+                    st.success("服务反馈 · " + x["reply"])
                 if x["score"]:
-                    st.text(f"评分 {x['score']} / 5")
+                    st.info(f"评分 {x['score']} / 5")
             if role == "user":
                 if s == "done" and not x["score"]:
                     act("提交评价", "rate", st.slider("评分", 1, 5, 4, key=f"s{i}"))
@@ -345,9 +429,11 @@ def orders():
                     if st.button("派单或转派", key=f"d{i}"):
                         k.dispatch(a, i, w)
                         st.rerun()
+            show_timeline(i)
     if role in ("ops", "admin"):
         st.subheader("流转日志")
-        st.dataframe([dict(r) for r in k.logs(a)])
+        logs=[{"工单":r["t"],"时间 UTC":utc(r["ts"]),"操作人":r["actor"],"角色":role_names.get(r["role"],r["role"]),"动作":actions.get(r["action"],r["action"]),"原负责人":r["old"],"新负责人":r["new"],"依据":reason_label(r["reason"])} for r in k.logs(a)]
+        st.dataframe(logs,hide_index=True,use_container_width=True)
 
 
 def dashboard():
@@ -386,18 +472,12 @@ def dashboard():
                     x=label,
                     y="报告数",
                     color_discrete_sequence=["#80dfeb"],
-                ),
+                ).update_xaxes(type="category").update_yaxes(dtick=1).update_layout(height=280,margin=dict(l=15,r=12,t=25,b=12)),
                 use_container_width=True,
             )
     st.subheader("实时负荷 · 全部未完成且未取消")
     staff = [dict(x) for x in k.roster(a)]
-    st.dataframe(
-        pd.DataFrame(staff).rename(
-            columns=dict(
-                name="人员", cat="类别", online="在线", last="最近分配秒戳", n="负荷"
-            )
-        )
-    )
+    st.dataframe([{"人员":r["name"],"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"]} for r in staff],hide_index=True,use_container_width=True)
     if role == "admin":
         if private:
             with st.expander("新增服务人员"):
@@ -440,13 +520,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption(
-    "✦  赛 博 天 机 阁    /    CYBER STAR CARD    ·    "
-    + ("在线模型 · 内容会发送给配置的供应商" if k.is_online() else "离线模拟 · 不调用模型")
-)
-st.caption(
-    "仅供成年人娱乐与自我反思，解读存在不确定性，不提供预测或心理诊疗。仅用合成数据。"
-)
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.1" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         art = base64.b64encode(Path(__file__).with_name("orb.svg").read_bytes()).decode()
@@ -508,8 +582,14 @@ try:
     if not private:
         # Explicit same-tab hand-off, no previous identity's widget state retained.
         target_options=["luna","nova","A","B","C","D","E","ops","admin"]
-        target=st.sidebar.selectbox("演示角色交接",[n for n in target_options if n!=a])
-        if st.sidebar.button("切换角色并保留当前工单"):
+        options=[n for n in target_options if n!=a]
+        current_ticket=next((t for t in k.tickets(a) if t["id"]==S.get("tid")),None)
+        recommended=current_ticket["w"] if role=="user" and current_ticket else None
+        st.sidebar.divider()
+        target=st.sidebar.selectbox("演示角色交接",options,index=options.index(recommended) if recommended in options else 0,
+            key=f"handoff_{a}_{S.get('tid')}")
+        if recommended in options: st.sidebar.caption(f"当前工单负责人：{recommended}")
+        if st.sidebar.button("切换角色并保留当前工单",use_container_width=True):
             db=S["_db"]; tid=S.get("tid")
             newrole=k.login(target,"Star!2026")
             allowed={t["id"]:t for t in k.tickets(target)}

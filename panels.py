@@ -11,20 +11,23 @@ def finance(a):
     d["经营利润"] = d.收入 - d.成本
     d["成本偏差"] = d.成本 - d.成本预算
     d["推广偏差"] = d.推广发生 - d.推广预算
-    st.dataframe(d, hide_index=True)
-    st.plotly_chart(
-        px.bar(d, x="月份", y=["收入", "成本", "经营利润"], barmode="group"),
-        use_container_width=True,
-    )
+    base=d.iloc[-1]
+    for col,label,val in zip(st.columns(3),["12 月收入","12 月成本","12 月经营利润"],[base.收入,base.成本,base.经营利润]):
+        col.metric(label,f"¥{val:,.2f}")
+    st.plotly_chart(px.bar(d,x="月份",y=["收入","成本","经营利润"],barmode="group",color_discrete_sequence=["#72d5db","#a88cff","#7dccaa"]).update_layout(height=310,legend_title_text="",margin=dict(l=10,r=12,t=12,b=12)),use_container_width=True)
+    with st.expander("查看预算与原始模拟台账"):
+        st.dataframe(d,hide_index=True,use_container_width=True)
     st.subheader("12 月 · 定价实验")
-    p = st.slider("单价", 1.3, 40.0, 14.9, 0.1)
-    r = st.slider("转化率 %", 0.0, 12.0, 5.0, 0.1)
+    l,r_col=st.columns(2)
+    p = l.slider("单价", 1.3, 40.0, 14.9, 0.1)
+    r = r_col.slider("转化率 %", 0.0, 12.0, 5.0, 0.1)
     units, delta, preserve, breakeven = f.scenario(p, r)
     a1,a2,a3 = st.columns(3)
     a1.metric("12 月基准利润", "¥5,605.50")
     a2.metric("方案预计利润", f"¥{5605.5+delta:,.2f}", f"{delta:+,.2f} 元")
     a3.metric("维持利润所需转化率", f"{preserve/100:.2f}%" if preserve else "不可达")
-    st.info("方案低于基准利润" if delta<0 else "方案达到或高于基准利润")
+    if delta<0: st.warning("方案低于基准利润")
+    else: st.success("方案达到或高于基准利润")
     cols = st.columns(4)
     for col, label, val in zip(
         cols,
@@ -55,13 +58,15 @@ def filter_view(a):
     st.caption(
         "工单按申请日与当前负责人筛选。转人工按同期创建会话去重，分子为有匹配工单的会话，分母为全部同期会话。"
     )
-    st.write(f"转人工 {n}/{m}" if m else "转人工 暂无数据")
+    st.metric("转人工会话占比",f"{n/m:.1%}" if m else "暂无数据",help=f"匹配会话 {n} / 同期会话 {m}")
     if len(df):
         st.write(
             f"完成 {(df.状态=='done').sum()}/{len(df)}　评分 {df.评分.count()} 份　均分 "
             + (str(round(df.评分.mean(), 2)) if df.评分.count() else "暂无数据")
         )
-        st.bar_chart(df.groupby(["日期", "状态"]).size().unstack(fill_value=0))
+        labels=dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消")
+        plot=df.assign(状态=df.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")
+        st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack").update_xaxes(type="category").update_yaxes(dtick=1).update_layout(height=300),use_container_width=True)
     else:
         st.info("暂无数据")
     active = df[~df.状态.isin(["done", "cancelled"])]
@@ -75,7 +80,10 @@ def filter_view(a):
             for r in k.roster(a)
         ]
     )
-    st.dataframe(df)
+    st.subheader("筛选工单明细")
+    display=df.copy()
+    display["状态"]=display["状态"].map(dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消"))
+    st.dataframe(display,hide_index=True,use_container_width=True)
     st.download_button(
         "导出筛选结果 CSV", df.to_csv(index=False).encode("utf-8-sig"), "orders.csv"
     )

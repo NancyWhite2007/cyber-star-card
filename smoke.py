@@ -10,6 +10,9 @@ def app(settings):
 def click(a,name):
  next(b for b in a.button if b.label==name).click().run()
  assert not a.exception
+ # AppTest can retain stale widget deltas after st.rerun and identity switches.
+ a._run()
+ assert not a.exception
 fake=dict(online=True,api_key="mock-only",base_url="https://example.invalid/v1",model="fixture")
 with patch("requests.post") as post:
  a=app(dict(fake,mode="public"))
@@ -36,3 +39,4 @@ with patch("requests.post") as post:
  click(a,"进入天机阁")
  assert any(b.label=="工单调度" for b in a.button)
  print('PASS public guard, isolated sessions, private mock, logout, admin')
+
