@@ -57,4 +57,4 @@ class Exploration(unittest.TestCase):
         click("加入我的行动计划")
         click("个人中心")
         click("保存复盘")
-        self.assertEqual(a.session_state["_db"].execute("select review from action_log").fetchone()[0],e.REVIEWS[0])
+        self.assertEqual(a.session_state["_db"].execute("select review from action_log").fetchone()[0],e.REVIEWS[2])

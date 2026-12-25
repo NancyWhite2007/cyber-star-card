@@ -67,7 +67,7 @@ def go(page, **kw):
 
 PAGE_INFO = {
     "用户首页": ("✧","今晚，给自己留一刻星光。探索、倾听、行动，再回来看看变化。"),
-    "星牌探索": ("✵","选择星域与牌阵，亲手翻开三张星牌，找到属于此刻的思考角度。"),
+    "星牌探索": ("✵","选择主题与牌阵，亲手翻开三张星牌，找到属于此刻的思考角度。"),
     "个人中心": ("◇","星轨档案 · 回看星牌、心情与行动复盘。"),
     "情绪树洞": ("☽","在这里自由选择 AI 陪伴，或申请人工客服。"),
     "我的工单": ("◈","追踪服务进度、反馈与评价。"),
@@ -223,23 +223,24 @@ def explore():
         S.shuffle_cfg=cfg;S.shuffle=e.shuffled(k.deck);S.picked=[]
     if "shuffle" not in S:
         S.shuffle=e.shuffled(k.deck);S.picked=[]
-    st.markdown("#### 星牌仪式 · 亲手选择")
-    method=st.radio("抽牌方式",["亲手选牌","快速抽取"],horizontal=True)
-    if method=="亲手选牌":
-        st.caption(f"已选 {len(S.picked)}/3 张：牌背朝上，每次重新洗牌位置都会变化。")
-        with st.container(key="deck_picker"):
-            for row in range(4):
-                for col,idx in zip(st.columns(6),range(row*6,(row+1)*6)):
-                    active=idx in S.picked
-                    if col.button(("✓ " if active else "✧ ")+str(idx+1),key=f"pick_{idx}",use_container_width=True,disabled=active or len(S.picked)==3,help="选择一张未揭晓的星牌"):
-                        S.picked=[*S.picked,idx];st.rerun()
-        a1,a2=st.columns(2)
-        if a1.button("重新洗牌",use_container_width=True):
-            S.shuffle=e.shuffled(k.deck);S.picked=[];st.rerun()
-        if a2.button("揭晓已选星牌",use_container_width=True,type="primary",disabled=len(S.picked)!=3):
-            x=k.draw(a,topic,q,[S.shuffle[i] for i in S.picked],spread)
-            S.shuffle=e.shuffled(k.deck);S.picked=[]
-            go("星牌探索",draw=x,body=None,cid=None,tid=None,journey_report=x["id"])
+    with st.expander("星牌仪式 · 亲手选择" if not x else "本轮已揭晓 · 重新选牌",expanded=not bool(x)):
+        st.markdown("#### 星牌仪式 · 亲手选择")
+        method=st.radio("抽牌方式",["亲手选牌","快速抽取"],horizontal=True)
+        if method=="亲手选牌":
+            st.caption(f"已选 {len(S.picked)}/3 张：牌背朝上，每次重新洗牌位置都会变化。")
+            with st.container(key="deck_picker"):
+                for row in range(4):
+                    for col,idx in zip(st.columns(6),range(row*6,(row+1)*6)):
+                        active=idx in S.picked
+                        if col.button(("✓ " if active else "✧ ")+str(idx+1),key=f"pick_{idx}",use_container_width=True,disabled=active or len(S.picked)==3,help="选择一张未揭晓的星牌"):
+                            S.picked=[*S.picked,idx];st.rerun()
+            a1,a2=st.columns(2)
+            if a1.button("重新洗牌",use_container_width=True):
+                S.shuffle=e.shuffled(k.deck);S.picked=[];st.rerun()
+            if a2.button("揭晓已选星牌",use_container_width=True,type="primary",disabled=len(S.picked)!=3):
+                x=k.draw(a,topic,q,[S.shuffle[i] for i in S.picked],spread)
+                S.shuffle=e.shuffled(k.deck);S.picked=[]
+                go("星牌探索",draw=x,body=None,cid=None,tid=None,journey_report=x["id"])
     # Fast draw remains available for the classroom workflow.
     if st.button("抽取三张星牌",use_container_width=True,icon=":material/auto_awesome:"):
         x=k.draw(a,topic,q,spread=spread)
@@ -300,14 +301,14 @@ def archive():
             st.markdown(f"**{row['topic']} · {row['cards']}**")
             st.write(row["action"])
             if row["review"]:st.caption("上次复盘："+row["review"])
-            review=st.radio("我的行动复盘",e.REVIEWS,horizontal=True,key="review"+row["r"])
+            review=st.radio("我的行动复盘",e.REVIEWS,index=e.REVIEWS.index(row["review"]) if row["review"] in e.REVIEWS else 2,horizontal=True,key="review"+row["r"])
             if st.button("保存复盘",key="save_review"+row["r"]):
                 k.review_action(a,row["r"],review);st.rerun()
     st.markdown("### 历史星牌报告")
     date = st.text_input("按 UTC 日期查找，例如 2026-12，也可留空") if private else ""
     rows = k.reports(a, date)
     st.caption(
-        f"找到 {len(rows)} 份报告。删除会清除关联 AI 上下文，人工授权需在我的工单另行撤回。"
+        f"找到 {len(rows)} 份报告。删除会清除关联行动计划及 AI 上下文，人工授权需在我的工单另行撤回。"
     )
     for r in rows:
         i = r["id"]
