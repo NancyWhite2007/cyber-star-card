@@ -1,0 +1,19 @@
+# Only deployment source, offline fixture tests and example configuration.
+*
+!/.gitignore
+!/.streamlit/
+!/.streamlit/config.toml
+!/README.md
+!/app.py
+!/cloud_config.py
+!/core.py
+!/upgrade.py
+!/panels.py
+!/decisions.py
+!/orb.svg
+!/requirements.txt
+!/secrets.example.toml
+!/sample.py
+!/test_core.py
+!/test_v2.py
+!/smoke.py
