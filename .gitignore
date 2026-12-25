@@ -17,3 +17,6 @@
 !/test_core.py
 !/test_v2.py
 !/smoke.py
+
+!/test_journey.py
+!/DESIGN_V3.md

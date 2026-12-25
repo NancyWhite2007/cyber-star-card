@@ -519,7 +519,7 @@ def apply(a, c, cat, s, consent=False):
 def tickets(a):
     with tx() as d:
         role = guard(d, a, "admin", "ops", "user", "staff")
-        fields = "t.id,t.cat,t.w,t.state,t.ts,t.accepted,t.done,score"
+        fields = "t.id,t.c,t.cat,t.w,t.state,t.ts,t.accepted,t.done,score"
         where = ""
         if role in ["user", "staff"]:
             fields += ",t.summary,t.reply,t.revoked"
@@ -534,6 +534,30 @@ def tickets(a):
             + " order by t.id desc",
             (a,) if where else (),
         ).fetchall()
+
+
+def timeline(a, t):
+    """Only the owner, current authorised worker, or management may view events."""
+    with tx() as d:
+        role = guard(d, a, "user", "staff", "ops", "admin")
+        x = d.execute("select t.*,r.u from tickets t join rooms r on r.id=t.c where t.id=?", (t,)).fetchone()
+        check(x and (role in ("ops", "admin") or
+                     (role == "user" and x["u"] == a) or
+                     (role == "staff" and x["w"] == a and x["revoked"] is None)))
+        # Assignment snapshots expose internal staffing details, not to end users.
+        fields = "ts,action,old,new"
+        if role != "user":
+            fields += ",reason"
+        return d.execute(f"select {fields} from events where t=? order by ts,id", (t,)).fetchall()
+
+
+def backlog(a):
+    with tx() as d:
+        guard(d, a, "ops", "admin")
+        now = time.time()
+        return [dict(r) for r in d.execute(
+            """select state,count(*) n,max((?-ts)/60) oldest
+               from tickets where state in ('pending','assigned') group by state""", (now,))]
 
 
 def logs(a):
@@ -614,6 +638,7 @@ def stats(a, days=30):
             "已接样本": p,
             "满意度": s,
             "评分份数": z,
+            "评价覆盖率": z / f if f else None,
         }
 
         def grouped(key):
@@ -626,3 +651,4 @@ def stats(a, days=30):
             ]
 
         return metrics, grouped("topic"), grouped("date(ts,'unixepoch')")
+

@@ -19,6 +19,12 @@ def finance(a):
     st.subheader("12 月 · 定价实验")
     p = st.slider("单价", 1.3, 40.0, 14.9, 0.1)
     r = st.slider("转化率 %", 0.0, 12.0, 5.0, 0.1)
+    units, delta, preserve, breakeven = f.scenario(p, r)
+    a1,a2,a3 = st.columns(3)
+    a1.metric("12 月基准利润", "¥5,605.50")
+    a2.metric("方案预计利润", f"¥{5605.5+delta:,.2f}", f"{delta:+,.2f} 元")
+    a3.metric("维持利润所需转化率", f"{preserve/100:.2f}%" if preserve else "不可达")
+    st.info("方案低于基准利润" if delta<0 else "方案达到或高于基准利润")
     cols = st.columns(4)
     for col, label, val in zip(
         cols,
@@ -40,6 +46,9 @@ def filter_view(a):
     end = y.date_input("截止 UTC", today)
     cat = z.selectbox("类别", ["全部"] + k.cats)
     who = w.selectbox("人员", ["全部", "待分配"] + [r["name"] for r in k.roster(a)])
+    if start > end:
+        st.warning("起始日期不得晚于截止日期。")
+        return
     df, (n, m) = f.cohort(
         a, start, end, "" if cat == "全部" else cat, "" if who == "全部" else who
     )
@@ -70,3 +79,4 @@ def filter_view(a):
     st.download_button(
         "导出筛选结果 CSV", df.to_csv(index=False).encode("utf-8-sig"), "orders.csv"
     )
+
