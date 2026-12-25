@@ -18,49 +18,30 @@ import pandas as pd
 import plotly.express as px
 import core as k
 
-st.markdown("""
-<style>
-.stApp {background:radial-gradient(ellipse at 90% 0%,#163565 0%,transparent 45%),#090e20}
-.block-container{max-width:1140px;padding-top:3.8rem;padding-bottom:3.5rem}
-[data-testid=stSidebar]{background:linear-gradient(165deg,#171b36,#10152b)}
-[data-testid=stSidebar] h1{letter-spacing:1px;font-size:1.6rem}
-[data-testid=stVerticalBlock]{gap:.8rem}
-[data-testid=stMetric]{background:linear-gradient(135deg,#1a2544,#141b32);border:1px solid #354563;border-radius:14px;padding:14px 16px}
-[data-testid=stMetricValue]{font-size:1.85rem}
-[data-testid=stCaptionContainer]{color:#b4bfd5}
-[data-testid=stButton] button{border-radius:9px;min-height:42px}
-h1{letter-spacing:1px;font-size:2.2rem!important}
-h2,h3{letter-spacing:.2px}
-.modebar-note{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap;padding:11px 14px;background:#19243b;border:1px solid #3b527b;border-radius:10px;color:#cdd9ea;font-size:.82rem;line-height:1.5}
-.modebar-note strong{color:#9ce0e0;white-space:nowrap}
-.journey{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;margin:8px 0 16px}
-.jstep{border:1px solid #34415e;background:#121a31;padding:12px 10px;border-radius:12px;min-height:88px}
-.jstep strong{display:block;color:#e2eafd;font-size:15px;line-height:1.4;margin-top:4px}
-.jstep small{color:#9cacc8;font-size:12px}
-.jstep.active{border:1px solid #a88cff;background:linear-gradient(145deg,#38305c,#202b4d);box-shadow:0 0 18px #a88cff26}
-.jstep.active small{color:#e2d5ff}
-.jstep.complete{border-color:#39776b;background:#142d35}
-.jstep.complete small{color:#9ce2cc}
-.jstep.skipped{opacity:.8}
-.jstep.cancelled{border-color:#936a75;background:#382638}
-.star{background:radial-gradient(circle at 50% 35%,#193f70,#111a34 70%);border:1px solid #426b99;border-radius:18px;text-align:center;padding:14px 10px;color:#b3e7ed;letter-spacing:1px}
-.star b{font-size:38px;line-height:1.25;display:block;margin:8px;color:#d4c4ff}
-.star h3{font-size:1.5rem!important;padding:0;margin:8px 0}
-.star .meaning{color:#d3def1;font-size:.9rem}
-.report-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:.6rem 0}
-.report-part{padding:14px 16px;border-radius:12px;background:#151f36;border:1px solid #35496b;overflow-wrap:anywhere}
-.report-part strong{display:block;color:#b6e3ed;margin-bottom:7px}
-.report-part p{margin:0;line-height:1.65;color:#e1e9f7;white-space:pre-wrap;font-size:.95rem}
-.report-summary{border-left:3px solid #8acbda;background:#192c43}
-.report-reflection{border-left:3px solid #a88cff}
-.ticket-status{display:inline-block;padding:5px 10px;border-radius:20px;background:#2c3356;color:#e3d9ff;border:1px solid #8075bd;font-size:.82rem}
-.ticket-status.done{background:#16443b;border-color:#4eaa91;color:#c0f5e6}
-.ticket-status.cancelled{background:#432e3b;border-color:#a76e86;color:#ffd0d9}
-.event-line{border-left:2px solid #506991;padding:4px 0 12px 15px;margin:0 0 0 6px;overflow-wrap:anywhere}
-.event-line strong{color:#bde5ef}.event-line small{display:block;color:#b4bfd5;margin-top:3px}
-@media(max-width:760px){.block-container{padding-left:1rem;padding-right:1rem}.journey{grid-template-columns:repeat(2,minmax(0,1fr))}.report-grid{grid-template-columns:1fr}.star{padding:10px}.jstep{min-height:70px}h1{font-size:1.8rem!important}}
-</style>
-""",unsafe_allow_html=True)
+# Static local styles and original project artwork; no external assets or scripts.
+ART = "data:image/svg+xml;base64," + base64.b64encode(Path(__file__).with_name("orb.svg").read_bytes()).decode()
+st.markdown("<style>"+Path(__file__).with_name("visual.css").read_text()+"</style>",unsafe_allow_html=True)
+
+def show_intro():
+    st.markdown(f"""<div class="intro-shell"><input class="intro-toggle" type="checkbox" id="skip-stellar-intro" aria-label="跳过开场动画">
+    <div class="celestial-intro" role="region" aria-label="赛博星牌开场动画">
+      <div class="intro-starfield" aria-hidden="true"></div>
+      <label class="skip-intro" for="skip-stellar-intro">跳过开场　→</label>
+      <div class="intro-core" aria-hidden="true">
+        <img src="{ART}" alt=""><div class="orbit-a"></div><div class="orbit-b"></div><div class="orbit-c"></div>
+      </div>
+      <div class="intro-name">赛博星牌</div>
+      <div class="intro-sub">CYBER STAR CARD</div>
+      <div class="intro-progress" aria-hidden="true"></div>
+    </div></div>""",unsafe_allow_html=True)
+
+# The five-second overlay is client-side, only on a fresh Streamlit session.
+# A widget rerun, navigation or identity handoff must not replay it.
+if "_intro_seen" not in st.session_state:
+    st.session_state["_intro_seen"]=True
+    if "a" not in st.session_state:
+        show_intro()
+
 mode = "受限演示 · 请确认平台访问限制" if private else "公开演示 · 离线"
 if k.is_online(): mode += " · 内容将发送给已配置供应商"
 st.markdown(f'<div class="modebar-note"><strong>{escape(mode)}</strong><span>仅用虚构内容，不输入真实密码或个人资料。连接独立，刷新可能清空数据。仅供成人娱乐与反思，非诊疗或预测。</span></div>',unsafe_allow_html=True)
@@ -72,6 +53,29 @@ def go(page, **kw):
     S.update(page=page, **kw)
     st.rerun()
 
+
+PAGE_INFO = {
+    "用户首页": ("✧","从星牌探索到服务反馈，在此继续自己的旅程。"),
+    "星牌探索": ("✵","抽取三张星牌，从当前状态、潜在挑战与行动启发三个角度整理思绪。"),
+    "个人中心": ("◇","回看已保存的星牌解读，或继续过去的旅程。"),
+    "情绪树洞": ("☽","在这里自由选择 AI 陪伴，或申请人工客服。"),
+    "我的工单": ("◈","追踪服务进度、反馈与评价。"),
+    "服务工作台": ("✦","查看分配给自己的任务，接单、记录反馈并完成服务。"),
+    "经营看板": ("◉","掌握服务需求、实时等待、员工负荷与经营指标。"),
+    "工单调度": ("⌁","追踪业务流转，及时匹配与转派工单。"),
+    "运营分析": ("◫","按日期、类别与服务人员筛选，分析服务质量。"),
+    "财务决策": ("◈","对照模拟台账，测算经营利润、定价与佣金方案。"),
+}
+NAV_ICONS = {"用户首页":":material/home:","星牌探索":":material/auto_awesome:","个人中心":":material/bookmarks:","情绪树洞":":material/forum:","我的工单":":material/confirmation_number:","服务工作台":":material/support_agent:","经营看板":":material/dashboard:","工单调度":":material/route:","运营分析":":material/monitoring:","财务决策":":material/calculate:"}
+CARD_SYMBOLS = dict(zip(k.deck, "☽ ▲ ☼ ✦ ⟡ ◈ ≋ ◇ ◎ ◉ ✧ ▰ ⌁ ◍ ≈ ▣ ☀ ⟢ ✶ ☾ ❋ ⊙ ☂ ⟐".split()))
+
+def page_header(page):
+    icon,desc=PAGE_INFO[page]
+    if page=="用户首页":
+        st.markdown(f'<div class="pagehead homehead"><img class="homeart" src="{ART}" alt=""><h1>{escape(k.display_name(a))}，欢迎来到天机阁</h1><p>{escape(desc)}</p></div>',unsafe_allow_html=True)
+    else:
+        style="management" if role in ("ops","admin","staff") else ""
+        st.markdown(f'<div class="pagehead {style}"><h1>{escape(page)}</h1><p>{escape(desc)}</p><span class="page-glyph" aria-hidden="true">{icon}</span></div>',unsafe_allow_html=True)
 
 def show_report(body):
     obj = k.parse_report(body)
@@ -135,7 +139,6 @@ def progress():
 
 
 def home():
-    st.write("从一次提问到一次反馈，让每一步自主可选。")
     x, rid, reports, room, t = progress()
     with st.container(border=True):
         st.markdown("#### 当前旅程")
@@ -178,11 +181,12 @@ def explore():
     x = S.get("draw")
     if x:
         st.text("本轮 · " + x["topic"] + "  " + x["q"])
-    for col, l, c, g in zip(
-        st.columns(3), k.labels, x["cards"] if x else ["待揭晓"] * 3, "☾✧☼"
-    ):
+    for j,(col,l,c) in enumerate(zip(st.columns(3), k.labels, x["cards"] if x else ["待揭晓"]*3)):
+        symbol = CARD_SYMBOLS.get(c,"✦")
+        accent = ["#93e5ff","#c4aaff","#ffcef4"][j]
+        meaning = k.deck.get(c,"抽牌后揭晓")
         col.markdown(
-            f'<div class="star">{l}<b>{g}</b><h3>{c}</h3><span class="meaning">{k.deck.get(c,"✦")}</span></div>',
+            f'<div class="star {"revealed" if x else "back"}" style="--cardaccent:{accent};--delay:{j*.14}s"><span class="star-position">{escape(l)}</span><div class="card-orbit" aria-hidden="true"><b>{symbol}</b></div><h3>{escape(c)}</h3><span class="meaning">{escape(meaning)}</span></div>',
             unsafe_allow_html=True,
         )
     if not x:
@@ -523,24 +527,23 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.2" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.3" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
-        art = base64.b64encode(Path(__file__).with_name("orb.svg").read_bytes()).decode()
-        st.markdown(
-            f'<div style="padding:5% 4%;border:1px solid #344771;border-radius:22px;background:#09162e url(data:image/svg+xml;base64,{art}) right center/contain no-repeat"><small>TIANJI　/　01</small><h1>赛博星牌</h1>探索　·　陪伴　·　协作</div>',
-            unsafe_allow_html=True,
-        )
-        st.write("从三张牌开始，给自己一个整理思绪的夜晚。")
-        with st.form("login"):
-            name = st.text_input("账号") if private else st.selectbox("演示账号",k.DEMO_ACCOUNTS,format_func=k.display_name)
-            pw = st.text_input("密码", type="password") if private else "Star!2026"
-            if st.form_submit_button("进入天机阁"):
-                name = k.resolve_demo_name(name)
-                S.role = k.login(name, pw)
-                S.a = name
-                st.rerun()
-        st.caption("演示账号 Nancy / Service Staff-A 至 E / Operations / System Administrator")
+        left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
+        with left:
+            st.markdown(f'<div class="login-hero"><h1>赛博星牌</h1><p>从三张牌开始，给自己一个整理思绪的夜晚。</p><img class="login-art" src="{ART}" alt="发光的星象仪"></div>',unsafe_allow_html=True)
+        with right:
+            st.markdown('<div class="login-panel"><h2>进入天机阁</h2><p>选择业务角色，开启星牌探索或进入服务工作台。</p></div>',unsafe_allow_html=True)
+            with st.form("login"):
+                name = st.text_input("账号") if private else st.selectbox("演示账号",k.DEMO_ACCOUNTS,format_func=k.display_name)
+                pw = st.text_input("密码", type="password") if private else "Star!2026"
+                if st.form_submit_button("进入天机阁",type="primary",use_container_width=True,icon=":material/auto_awesome:"):
+                    name = k.resolve_demo_name(name)
+                    S.role = k.login(name, pw)
+                    S.a = name
+                    st.rerun()
+            st.caption("演示账号：Nancy · Service Staff-A 至 E · Operations · System Administrator")
         if private:
             st.caption("课程演示预置密码 Star!2026；请勿使用真实密码。")
             with st.expander("注册普通用户"):
@@ -576,12 +579,13 @@ try:
             }
         )
     )
-    st.sidebar.title("✧ 赛博星牌")
-    st.sidebar.text(k.display_name(a) + " · " + {"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}[role])
+    st.sidebar.markdown('<div class="sb-brand"><div class="brandmark">✧</div><div><b>赛博星牌</b><small>CYBER STAR CARD</small></div></div>',unsafe_allow_html=True)
+    role_label={"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}[role]
+    st.sidebar.markdown(f'<div class="identity"><i></i><div><b>{escape(k.display_name(a))}</b><small>{role_label}</small></div></div>',unsafe_allow_html=True)
     page = S.get("page", next(iter(nav)))
     for p in nav:
         if st.sidebar.button(
-            p, use_container_width=True, type="primary" if page == p else "secondary"
+            p, use_container_width=True, type="primary" if page == p else "secondary",icon=NAV_ICONS[p]
         ):
             go(p)
     if not private:
@@ -598,7 +602,7 @@ try:
             db=S["_db"]; tid=S.get("tid")
             newrole=k.login(target,"Star!2026")
             allowed={t["id"]:t for t in k.tickets(target)}
-            S.clear(); S.update(_db=db,a=target,role=newrole)
+            S.clear(); S.update(_db=db,a=target,role=newrole,_intro_seen=True)
             if tid in allowed:
                 S.tid=tid
                 S.page="我的工单" if newrole=="user" else "服务工作台" if newrole=="staff" else "工单调度"
@@ -611,9 +615,10 @@ try:
         db=S["_db"]
         S.clear()
         S["_db"]=db
+        S["_intro_seen"]=True
         st.rerun()
     page = S.get("page", next(iter(nav)))
-    st.title(page)
+    page_header(page)
     nav[page]()
 except ValueError as e:
     st.warning(str(e))

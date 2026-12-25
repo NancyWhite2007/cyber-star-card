@@ -14,7 +14,7 @@ def finance(a):
     base=d.iloc[-1]
     for col,label,val in zip(st.columns(3),["12 月收入","12 月成本","12 月经营利润"],[base.收入,base.成本,base.经营利润]):
         col.metric(label,f"¥{val:,.2f}")
-    st.plotly_chart(px.bar(d,x="月份",y=["收入","成本","经营利润"],barmode="group",color_discrete_sequence=["#72d5db","#a88cff","#7dccaa"]).update_layout(height=310,legend_title_text="",margin=dict(l=10,r=12,t=12,b=12)),use_container_width=True)
+    st.plotly_chart(px.bar(d,x="月份",y=["收入","成本","经营利润"],barmode="group",color_discrete_sequence=["#72d5db","#a88cff","#7dccaa"]).update_xaxes(type="category",title=None).update_yaxes(title="金额（元）",gridcolor="#37516d55").update_layout(height=310,legend_title_text="",margin=dict(l=10,r=12,t=12,b=12),paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)"),use_container_width=True)
     with st.expander("查看预算与原始模拟台账"):
         st.dataframe(d,hide_index=True,use_container_width=True)
     st.subheader("12 月 · 定价实验")
@@ -66,7 +66,7 @@ def filter_view(a):
         )
         labels=dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消")
         plot=df.assign(状态=df.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")
-        st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack").update_xaxes(type="category").update_yaxes(dtick=1).update_layout(height=300),use_container_width=True)
+        st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack",color_discrete_map={"待分配":"#d9a7f3","待接单":"#779ce1","已接单":"#b2a0ff","处理中":"#f1c57a","已完成":"#6edfc0","已取消":"#dc8ba1"}).update_xaxes(type="category").update_yaxes(dtick=1,gridcolor="#37516d55").update_layout(height=300,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",margin=dict(l=10,r=10,t=12,b=10)),use_container_width=True)
     else:
         st.info("暂无数据")
     active = df[~df.状态.isin(["done", "cancelled"])]
