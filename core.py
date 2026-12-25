@@ -7,6 +7,27 @@ import requests
 DB = "demo.sqlite"
 topics = "学业 职业 人际关系 自我认知 情感探索 每日灵感".split()
 cats = topics + ["家庭"]
+# Visible demo identities are aliases; stable database keys preserve seeded
+# tickets, authorization and deterministic routing.
+DEMO_NAMES = {"luna":"Nancy", "nova":"Sample Customer", "ops":"Operations", "admin":"System Administrator",
+              **{letter:f"Service Staff-{letter}" for letter in "ABCDE"}}
+DEMO_ACCOUNTS = ["luna", *"ABCDE", "ops", "admin"]
+
+def display_name(account):
+    return DEMO_NAMES.get(account, account)
+
+def resolve_demo_name(account):
+    return next((key for key,val in DEMO_NAMES.items() if val.casefold()==account.strip().casefold()), account)
+
+DEMO_DIALOGUES = {
+    "我在准备考试": "备考时事情堆在一起，容易感觉无从下手。先把任务分成今天必须完成和可以延后的两类，你最想先从哪一门课开始？",
+    "想安排一周计划": "可以先确定本周最重要的两件事，再给复习和休息预留时间。你希望先安排学习任务，还是先梳理每天的时间？",
+    "我担心未来的职业选择": "职业方向还不确定很正常。可以先列出自己喜欢做的事、擅长的技能和想了解的岗位。你愿意先探索哪一项？",
+    "最近和朋友沟通不顺利": "沟通不顺利时，不妨先区分发生的事实和自己的感受。你希望先整理想表达的内容，还是想想怎样开启对话？",
+    "我想留一点时间给自己": "给自己安排短暂的休息和喜欢的活动，也是整理节奏的一部分。今天有哪些事情可以暂时放一放？",
+    "请帮我拆解下一步": "试着写下一个具体、可执行的小行动，再选一个适合自己的时间。如果需要进一步梳理，也可以自愿选择人工客服服务。",
+}
+
 deck = dict(
     x.split("/")
     for x in "月影/探索未知 山峰/耐心攀登 晨曦/重新出发 流萤/微小进步 星桥/主动联结 岩灯/守住边界 秋水/观察感受 白帆/借助资源 风眼/短暂停顿 暮鼓/明确期限 雪松/建立习惯 石阶/拆解任务 云梯/寻求指导 海镜/验证猜测 潮汐/调整节奏 竹窗/转换视角 远钟/长期目标 纸鸢/放松控制 双星/寻找伙伴 夜航/接纳模糊 新芽/尝试一次 星轨/复盘路径 雨庭/留白休息 飞泉/表达需要".split()
@@ -91,6 +112,8 @@ def init(seed=True):
 
 
 def _new_account(d, name, p, confirm, role):
+    if name.casefold() in {v.casefold() for v in DEMO_NAMES.values()}:
+        raise ValueError("该账号名称为预置演示角色")
     if not re.fullmatch(r"[A-Za-z0-9_一-鿿]{3,24}", name):
         raise ValueError("账号须为 3–24 位中文、英文字母、数字或下划线")
     if p != confirm:
@@ -390,15 +413,9 @@ def chat(a, c, q):
             "你是赛博小道士，简短共情并提一个开放问题。", [s, prev, q]
         )
     else:
-        reply = (
-            "模拟回复 · "
-            + ("关于「" + s + "」，" if s else "")
-            + (
-                "你愿意先选一个今天能做的小步骤吗？"
-                if prev
-                else "此刻最想先理清哪件事？"
-            )
-        )
+        reply = "离线案例 · " + DEMO_DIALOGUES.get(q, (
+            "关于「" + s + "」，" if s else ""
+        ) + ("你愿意先选一个今天能做的小步骤吗？" if prev else "此刻最想先理清哪件事？"))
     with tx() as d:
         check(dict(own(d, a, c)) == dict(x))
         d.execute("insert into messages(c,question,reply) values(?,?,?)", (c, q, reply))

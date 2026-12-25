@@ -49,6 +49,7 @@ class Journey(unittest.TestCase):
         def choose(label,value):
             next(x for x in a.selectbox if x.label==label).select(value).run()
             self.assertFalse(a.exception,str(a.exception))
+        self.assertEqual(a.selectbox[0].options, [k.display_name(x) for x in k.DEMO_ACCOUNTS])
         click("进入天机阁")
         click("开始探索")
         click("抽取三张星牌")
@@ -57,6 +58,13 @@ class Journey(unittest.TestCase):
         click("保存到个人中心")
         click("同意共享并进入树洞")
         c=a.session_state["cid"]
+        click("发送")
+        choose("选择演示案例","最近和朋友沟通不顺利")
+        click("发送")
+        replies=a.session_state["_db"].execute("select reply from messages where c=? order by id",(c,)).fetchall()
+        self.assertEqual(len(replies),2)
+        self.assertIn("备考",replies[0][0])
+        self.assertIn("沟通不顺利",replies[1][0])
         next(x for x in a.checkbox if "单独授权" in x.label).check()
         click("确认申请")
         self.assertEqual(a.session_state["tid"],11)

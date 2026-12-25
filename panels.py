@@ -48,7 +48,7 @@ def filter_view(a):
     start = x.date_input("起始 UTC", today - dt.timedelta(days=29))
     end = y.date_input("截止 UTC", today)
     cat = z.selectbox("类别", ["全部"] + k.cats)
-    who = w.selectbox("人员", ["全部", "待分配"] + [r["name"] for r in k.roster(a)])
+    who = w.selectbox("人员", ["全部", "待分配"] + [r["name"] for r in k.roster(a)],format_func=k.display_name)
     if start > end:
         st.warning("起始日期不得晚于截止日期。")
         return
@@ -73,7 +73,7 @@ def filter_view(a):
     st.dataframe(
         [
             {
-                "人员": r["name"],
+                "人员": k.display_name(r["name"]),
                 "全局在办": r["n"],
                 "筛选内在办": int((active.人员 == r["name"]).sum()),
             }
@@ -82,9 +82,10 @@ def filter_view(a):
     )
     st.subheader("筛选工单明细")
     display=df.copy()
+    display["人员"]=display["人员"].map(k.display_name)
     display["状态"]=display["状态"].map(dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消"))
     st.dataframe(display,hide_index=True,use_container_width=True)
     st.download_button(
-        "导出筛选结果 CSV", df.to_csv(index=False).encode("utf-8-sig"), "orders.csv"
+        "导出筛选结果 CSV", display.to_csv(index=False).encode("utf-8-sig"), "orders.csv"
     )
 

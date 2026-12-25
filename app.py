@@ -146,7 +146,7 @@ def home():
 
 def _home_actions(x,rid,reports,room,t):
     if t:
-        st.info(f"当前工单 #{t['id']} · {states[t['state']]} · {t['w'] or '等待匹配'}")
+        st.info(f"当前工单 #{t['id']} · {states[t['state']]} · {k.display_name(t['w']) or '等待匹配'}")
         if st.button("查看当前工单",type="primary"):
             go("我的工单")
         if t["state"] in ("done","cancelled") and room and not room["closed"]:
@@ -270,19 +270,20 @@ def chat():
             st.rerun()
     chat_col, service_col=st.columns([1,1],gap="large")
     with chat_col:
-        st.markdown("#### 对话记录")
+        st.markdown("#### AI 陪伴")
+        st.caption("实时 AI 对话" if k.is_online() else "离线情境案例 · 无需 API，可连续选择问题体验对话。回复为预设演示，不是真实模型生成。")
         history=k.history(a,c)
         if not history: st.caption("还没有对话，选择一句示例开始交流。")
         for q, b in history:
             st.chat_message("user").text(q)
             st.chat_message("assistant").text(b)
         with st.form("talk" + str(c), clear_on_submit=True):
-            q = st.text_input("这一刻你想聊什么？", max_chars=500) if private else st.selectbox("模拟对话",["我在准备考试","想安排一周计划"])
+            q = st.text_input("这一刻你想聊什么？", max_chars=500) if private else st.selectbox("选择演示案例",list(k.DEMO_DIALOGUES))
             if st.form_submit_button("发送",type="primary") and q:
                 k.chat(a, c, q)
                 st.rerun()
     with service_col:
-        st.subheader("人工服务")
+        st.subheader("人工客服")
         active = next((t for t in k.tickets(a) if t["c"]==c and t["state"] not in ("done","cancelled")),None)
         if active:
             st.info(f"在办工单 #{active['id']} · {states[active['state']]}")
@@ -290,6 +291,7 @@ def chat():
                 go("我的工单",tid=active["id"])
         else:
             st.caption("本会话暂无在办工单，可发起申请。")
+        st.caption("可自愿转接员工，由服务工作台完成反馈；演示中使用角色切换模拟真实客服流程。")
         st.caption(
             "按在线排班受理，无固定值守时间。同会话仅限一张在办单，结束后可再次申请，无法保证即时回复。"
         )
@@ -328,7 +330,7 @@ def reason_label(reason):
     head,raw=reason.split("排序 ",1)
     try:
         candidates=ast.literal_eval(raw)
-        ranking="、".join(f"{name}（{load} 单，{utc(last) if last else '未分配过'}）" for name,load,last in candidates)
+        ranking="、".join(f"{k.display_name(name)}（{load} 单，{utc(last) if last else '未分配过'}）" for name,load,last in candidates)
         return head+"排序："+ranking
     except (ValueError,TypeError,SyntaxError):
         return reason
@@ -340,7 +342,7 @@ def show_timeline(i):
             st.caption("历史合成样本，未记录派单快照；不以当前负荷反推。")
         for e in events:
             title=actions.get(e["action"],e["action"])
-            move=f" · {e['old'] or '未分配'} → {e['new']}" if e["new"] and e["new"]!=e["old"] else ""
+            move=f" · {k.display_name(e['old']) or '未分配'} → {k.display_name(e['new'])}" if e["new"] and e["new"]!=e["old"] else ""
             note=reason_label(e["reason"]) if role!="user" and e["reason"] and e["reason"]!=e["action"] else ""
             st.markdown(f'<div class="event-line"><strong>{escape(title+move)}</strong><small>{escape(utc(e["ts"]))}</small>'+ (f'<small>{escape(note)}</small>' if note else "")+'</div>',unsafe_allow_html=True)
 
@@ -364,7 +366,7 @@ def orders():
         selected = S.get("tid")
         idx = list(items).index(selected) if selected in items else 0
         chosen = st.selectbox("定位工单",list(items),index=idx,key=f"ticket_choice_{selected}",
-            format_func=lambda i:f"#{i} · {items[i]['cat']} · {states[items[i]['state']]} · {items[i]['w'] or '未分配'}")
+            format_func=lambda i:f"#{i} · {items[i]['cat']} · {states[items[i]['state']]} · {k.display_name(items[i]['w']) or '未分配'}")
         if chosen != selected:
             if role=="user":
                 room = next(r for r in k.rooms(a) if r["id"]==items[chosen]["c"])
@@ -386,7 +388,7 @@ def orders():
         with st.container(border=True):
             st.markdown(f'<span class="ticket-status {escape(s)}">{escape(states[s])}</span>',unsafe_allow_html=True)
             st.subheader(f"工单 #{i} · {x['cat']}")
-            st.caption(f"负责人：{x['w'] or '等待匹配'} ｜ 申请 {utc(x['ts'])}")
+            st.caption(f"负责人：{k.display_name(x['w']) or '等待匹配'} ｜ 申请 {utc(x['ts'])}")
             if x["accepted"]: st.caption(f"首次接单 {utc(x['accepted'])} ｜ 完成 {utc(x['done'])}")
             if role in ("user", "staff"):
                 st.markdown("**本单授权摘要**")
@@ -409,7 +411,7 @@ def orders():
                     act(
                         "记录处理",
                         "process",
-                        st.text_input("给用户的回复", key=f"r{i}", max_chars=500) if private else st.selectbox("示例反馈",["先列清单，再按期限排序","今天先完成最小任务"],key=f"r{i}"),
+                        st.text_input("给用户的回复", key=f"r{i}", max_chars=500) if private else st.selectbox("员工服务示例反馈",["先列清单，再按期限排序","今天先完成最小任务"],key=f"r{i}"),
                     )
                 if s == "processing":
                     act("完成服务", "finish")
@@ -425,14 +427,14 @@ def orders():
                     k.dispatch(a, i)
                     st.rerun()
                 if opts:
-                    w = st.selectbox("指定在线人员", opts, key=f"w{i}")
+                    w = st.selectbox("指定在线人员", opts, key=f"w{i}",format_func=k.display_name)
                     if st.button("派单或转派", key=f"d{i}"):
                         k.dispatch(a, i, w)
                         st.rerun()
             show_timeline(i)
     if role in ("ops", "admin"):
         st.subheader("流转日志")
-        logs=[{"工单":r["t"],"时间 UTC":utc(r["ts"]),"操作人":r["actor"],"角色":role_names.get(r["role"],r["role"]),"动作":actions.get(r["action"],r["action"]),"原负责人":r["old"],"新负责人":r["new"],"依据":reason_label(r["reason"])} for r in k.logs(a)]
+        logs=[{"工单":r["t"],"时间 UTC":utc(r["ts"]),"操作人":k.display_name(r["actor"]),"角色":role_names.get(r["role"],r["role"]),"动作":actions.get(r["action"],r["action"]),"原负责人":k.display_name(r["old"]),"新负责人":k.display_name(r["new"]),"依据":reason_label(r["reason"])} for r in k.logs(a)]
         st.dataframe(logs,hide_index=True,use_container_width=True)
 
 
@@ -477,7 +479,7 @@ def dashboard():
             )
     st.subheader("实时负荷 · 全部未完成且未取消")
     staff = [dict(x) for x in k.roster(a)]
-    st.dataframe([{"人员":r["name"],"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"]} for r in staff],hide_index=True,use_container_width=True)
+    st.dataframe([{"人员":k.display_name(r["name"]),"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"]} for r in staff],hide_index=True,use_container_width=True)
     if role == "admin":
         if private:
             with st.expander("新增服务人员"):
@@ -500,6 +502,7 @@ def dashboard():
             "排班人员",
             names,
             index=names.index(S.newstaff) if S.get("newstaff") in names else 0,
+            format_func=k.display_name,
         )
 
         if S.get("notice"):
@@ -516,11 +519,11 @@ def dashboard():
         if st.button("更新排班"):
             k.configure(a, w, cat, on)
             k.extra(a, w, extra)
-            S.notice = f"{w} · {cat} · " + ("在线" if on else "离线")
+            S.notice = f"{k.display_name(w)} · {cat} · " + ("在线" if on else "离线")
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.1" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.2" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         art = base64.b64encode(Path(__file__).with_name("orb.svg").read_bytes()).decode()
@@ -530,14 +533,16 @@ try:
         )
         st.write("从三张牌开始，给自己一个整理思绪的夜晚。")
         with st.form("login"):
-            name = st.text_input("账号") if private else st.selectbox("演示账号",["luna","nova","B","A","C","D","E","ops","admin"])
+            name = st.text_input("账号") if private else st.selectbox("演示账号",k.DEMO_ACCOUNTS,format_func=k.display_name)
             pw = st.text_input("密码", type="password") if private else "Star!2026"
             if st.form_submit_button("进入天机阁"):
+                name = k.resolve_demo_name(name)
                 S.role = k.login(name, pw)
                 S.a = name
                 st.rerun()
-        st.caption("演示账号 luna / 服务 B / 运营 ops / 管理 admin　密码 Star!2026")
+        st.caption("演示账号 Nancy / Service Staff-A 至 E / Operations / System Administrator")
         if private:
+            st.caption("课程演示预置密码 Star!2026；请勿使用真实密码。")
             with st.expander("注册普通用户"):
                 with st.form("signup", clear_on_submit=True):
                     st.caption(
@@ -572,7 +577,7 @@ try:
         )
     )
     st.sidebar.title("✧ 赛博星牌")
-    st.sidebar.text(a + " · " + {"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}[role])
+    st.sidebar.text(k.display_name(a) + " · " + {"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}[role])
     page = S.get("page", next(iter(nav)))
     for p in nav:
         if st.sidebar.button(
@@ -581,14 +586,14 @@ try:
             go(p)
     if not private:
         # Explicit same-tab hand-off, no previous identity's widget state retained.
-        target_options=["luna","nova","A","B","C","D","E","ops","admin"]
+        target_options=k.DEMO_ACCOUNTS
         options=[n for n in target_options if n!=a]
         current_ticket=next((t for t in k.tickets(a) if t["id"]==S.get("tid")),None)
         recommended=current_ticket["w"] if role=="user" and current_ticket else None
         st.sidebar.divider()
         target=st.sidebar.selectbox("演示角色交接",options,index=options.index(recommended) if recommended in options else 0,
-            key=f"handoff_{a}_{S.get('tid')}")
-        if recommended in options: st.sidebar.caption(f"当前工单负责人：{recommended}")
+            key=f"handoff_{a}_{S.get('tid')}",format_func=k.display_name)
+        if recommended in options: st.sidebar.caption(f"当前工单负责人：{k.display_name(recommended)}")
         if st.sidebar.button("切换角色并保留当前工单",use_container_width=True):
             db=S["_db"]; tid=S.get("tid")
             newrole=k.login(target,"Star!2026")
