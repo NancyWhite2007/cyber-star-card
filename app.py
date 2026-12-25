@@ -10,7 +10,7 @@ except StreamlitSecretNotFoundError:
 if "_db" not in st.session_state:
     st.session_state["_db"]=sqlite3.connect(":memory:",check_same_thread=False)
 private=cloud_config.configure(settings,st.session_state["_db"])
-import panels, base64, datetime as dt, ast
+import panels, datetime as dt, ast
 from html import escape
 from pathlib import Path
 import streamlit as st
@@ -18,9 +18,19 @@ import pandas as pd
 import plotly.express as px
 import core as k
 
-# Static local styles and original project artwork; no external assets or scripts.
-ART = "data:image/svg+xml;base64," + base64.b64encode(Path(__file__).with_name("orb.svg").read_bytes()).decode()
+# Static styles and original CSS constellation illustration; no external assets or scripts.
 st.markdown("<style>"+Path(__file__).with_name("visual.css").read_text()+"</style>",unsafe_allow_html=True)
+
+def astral_art():
+    # Original decorative CSS constellation instrument, reused across the brand.
+    return """<div class="astral-scene" aria-hidden="true">
+    <div class="astral-haze"></div><div class="astral-dial"></div><div class="astral-ring"></div>
+    <div class="astral-cross"></div><div class="astral-lens"></div>
+    <div class="astral-arc arc-one"></div><div class="astral-arc arc-two"></div>
+    <span class="orbit-point point-one">✧</span><span class="orbit-point point-two">✦</span>
+    <span class="orbit-point point-three">✧</span><span class="orbit-point point-four">✦</span>
+    <div class="astral-card ac-left"><i>☽</i></div><div class="astral-card ac-right"><i>☼</i></div>
+    <div class="astral-card ac-center"><i>✧</i></div></div>"""
 
 def show_intro():
     st.markdown(f"""<div class="intro-shell"><input class="intro-toggle" type="checkbox" id="skip-stellar-intro" aria-label="跳过开场动画">
@@ -28,7 +38,7 @@ def show_intro():
       <div class="intro-starfield" aria-hidden="true"></div>
       <label class="skip-intro" for="skip-stellar-intro">跳过开场　→</label>
       <div class="intro-core" aria-hidden="true">
-        <img src="{ART}" alt=""><div class="orbit-a"></div><div class="orbit-b"></div><div class="orbit-c"></div>
+        {astral_art()}<div class="orbit-a"></div><div class="orbit-b"></div><div class="orbit-c"></div>
       </div>
       <div class="intro-name">赛博星牌</div>
       <div class="intro-sub">CYBER STAR CARD</div>
@@ -72,7 +82,7 @@ CARD_SYMBOLS = dict(zip(k.deck, "☽ ▲ ☼ ✦ ⟡ ◈ ≋ ◇ ◎ ◉ ✧ ▰
 def page_header(page):
     icon,desc=PAGE_INFO[page]
     if page=="用户首页":
-        st.markdown(f'<div class="pagehead homehead"><img class="homeart" src="{ART}" alt=""><h1>{escape(k.display_name(a))}，欢迎来到天机阁</h1><p>{escape(desc)}</p></div>',unsafe_allow_html=True)
+        st.markdown(f'<div class="pagehead homehead"><div class="homeart">{astral_art()}</div><h1>{escape(k.display_name(a))}，欢迎来到天机阁</h1><p>{escape(desc)}</p></div>',unsafe_allow_html=True)
     else:
         style="management" if role in ("ops","admin","staff") else ""
         st.markdown(f'<div class="pagehead {style}"><h1>{escape(page)}</h1><p>{escape(desc)}</p><span class="page-glyph" aria-hidden="true">{icon}</span></div>',unsafe_allow_html=True)
@@ -163,9 +173,14 @@ def _home_actions(x,rid,reports,room,t):
         st.info("当前探索 · " + (reports[rid]["topic"] if rid in reports else x["topic"]))
         if st.button("继续探索" if x and x["id"]==rid else "查看选中报告",type="primary"):
             go("星牌探索" if x and x["id"]==rid else "个人中心")
-    elif st.button("开始探索", type="primary"):
-        go("星牌探索")
-    if st.button("直接开启独立树洞"):
+    else:
+        left,right=st.columns(2)
+        if left.button("开始探索",type="primary",use_container_width=True,icon=":material/auto_awesome:"):
+            go("星牌探索")
+        if right.button("直接开启独立树洞",use_container_width=True,icon=":material/forum:"):
+            independent()
+        return
+    if st.button("直接开启独立树洞",icon=":material/forum:"):
         independent()
 
 
@@ -173,9 +188,6 @@ def explore():
     l,r=st.columns([1,2])
     topic = l.selectbox("探索主题", k.topics)
     q = r.text_input("想梳理的问题（选填）", max_chars=300) if private else r.selectbox("示例问题",["如何规划复习？","怎样分配时间？",""])
-    if st.button("重新抽取" if "draw" in S else "抽取三张星牌", type="primary"):
-        x=k.draw(a, topic, q)
-        go("星牌探索", draw=x, body=None, cid=None, tid=None, journey_report=x["id"])
     if "draw" not in S:
         st.caption("从 24 张星牌中不重复抽取。每张牌提供一个观察角度。")
     x = S.get("draw")
@@ -189,6 +201,10 @@ def explore():
             f'<div class="star {"revealed" if x else "back"}" style="--cardaccent:{accent};--delay:{j*.14}s"><span class="star-position">{escape(l)}</span><div class="card-orbit" aria-hidden="true"><b>{symbol}</b></div><h3>{escape(c)}</h3><span class="meaning">{escape(meaning)}</span></div>',
             unsafe_allow_html=True,
         )
+    _,draw_col,_=st.columns([1,1.3,1])
+    if draw_col.button("重新抽取" if x else "抽取三张星牌",type="secondary" if x else "primary",use_container_width=True,icon=":material/auto_awesome:"):
+        x=k.draw(a, topic, q)
+        go("星牌探索", draw=x, body=None, cid=None, tid=None, journey_report=x["id"])
     if not x:
         return
     if not S.body:
@@ -532,7 +548,7 @@ try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
         with left:
-            st.markdown(f'<div class="login-hero"><h1>赛博星牌</h1><p>从三张牌开始，给自己一个整理思绪的夜晚。</p><img class="login-art" src="{ART}" alt="发光的星象仪"></div>',unsafe_allow_html=True)
+            st.markdown(f'<div class="login-hero"><h1>赛博星牌</h1><p>从三张牌开始，给自己一个整理思绪的夜晚。</p><div class="login-art">{astral_art()}</div></div>',unsafe_allow_html=True)
         with right:
             st.markdown('<div class="login-panel"><h2>进入天机阁</h2><p>选择业务角色，开启星牌探索或进入服务工作台。</p></div>',unsafe_allow_html=True)
             with st.form("login"):
