@@ -63,7 +63,7 @@ def populate():
                 ),
             ).lastrowid
             if i < 54:
-                d.execute("insert into ratings values(?,?)", (t, 3 + i % 3))
+                d.execute("insert into ratings(t,score) values(?,?)", (t, 3 + i % 3))
             d.execute(
                 "insert into events(t,ts,action,new,role,reason) values(?,?,'导入',?,'system','匿名样本快照')",
                 (t, ts, w),

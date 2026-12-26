@@ -65,7 +65,7 @@ def init(seed=True):
     if not cloud.session.get():upgrade.backup(DB)
     with tx() as d:
         v = d.execute("pragma user_version").fetchone()[0]
-        check(v <= 3)
+        check(v <= 4)
         if not v:
             for schema in [
                 "accounts(name text primary key,role text,salt blob,pw blob)",
@@ -110,8 +110,84 @@ def init(seed=True):
             d.execute("pragma user_version=2")
         if v < 3:
             upgrade.migrate(d)
+        if v < 4:
+            migrate_service(d)
         d.execute("create table if not exists mood_log(u text references accounts, day text, mood text, primary key(u,day))")
         d.execute("create table if not exists action_log(r text primary key references reports, u text references accounts, action text, created real, review text, reviewed real)")
+
+
+TOPIC_WORDS = {
+    "学业": ("学业", "备考", "考试", "复习", "课程", "论文", "作业"),
+    "职业": ("职业", "工作", "岗位", "实习", "求职"),
+    "人际关系": ("人际", "朋友", "沟通", "同学"),
+    "自我认知": ("自我", "休息", "自己"),
+    "情感探索": ("情感", "感受", "边界"),
+    "每日灵感": ("灵感", "今天"),
+    "家庭": ("家庭", "父母", "家人", "家里"),
+}
+TOPIC_SUMMARIES = {
+    "学业": "希望制定一份复习计划",
+    "职业": "希望梳理职业选择",
+    "人际关系": "希望改善一次沟通",
+    "自我认知": "希望安排一段休息时间",
+    "情感探索": "希望梳理自己的感受",
+    "每日灵感": "希望确定今天的一个小行动",
+    "家庭": "希望梳理家庭沟通",
+}
+
+
+def migrate_service(d):
+    ticket_cols = {row[1] for row in d.execute("pragma table_info(tickets)")}
+    if "followup" not in ticket_cols:
+        d.execute("alter table tickets add column followup text")
+        d.execute("alter table tickets add column followup_reply text")
+        d.execute("alter table tickets add column seed integer default 0")
+    rating_cols = {row[1] for row in d.execute("pragma table_info(ratings)")}
+    if "note" not in rating_cols:
+        d.execute("alter table ratings add column note text")
+    d.execute("update tickets set seed=1 where summary='合成排班样本'")
+    d.execute("pragma user_version=4")
+
+
+def infer_topic(text):
+    text = text or ""
+    hits = [cat for cat, words in TOPIC_WORDS.items() if any(word in text for word in words)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def service_context(a, c):
+    with tx() as d:
+        room = own(d, a, c)
+        topic = None
+        if room["r"]:
+            report = d.execute(
+                "select topic from reports where id=? and u=?", (room["r"], a)
+            ).fetchone()
+            topic = report[0] if report else None
+        chat = " ".join(
+            row[0]
+            for row in d.execute(
+                "select question from messages where c=? order by id", (c,)
+            )
+        )
+        inferred = infer_topic(chat)
+        suggested = topic if topic in cats else inferred
+        return {
+            "topic": topic,
+            "inferred": inferred,
+            "suggested": suggested,
+            "summary": room["summary"] or TOPIC_SUMMARIES.get(suggested or "", ""),
+        }
+
+
+def consistency_notes(suggested, cat, summary):
+    notes = []
+    if suggested and cat != suggested:
+        notes.append(f"当前话题更接近「{suggested}」，所选类别是「{cat}」。")
+    summary_topic = infer_topic(summary)
+    if summary_topic and summary_topic != cat:
+        notes.append(f"摘要更接近「{summary_topic}」，与所选类别「{cat}」不一致。")
+    return notes
 
 
 def _new_account(d, name, p, confirm, role):
@@ -543,10 +619,10 @@ def apply(a, c, cat, s, consent=False):
 def tickets(a):
     with tx() as d:
         role = guard(d, a, "admin", "ops", "user", "staff")
-        fields = "t.id,t.c,t.cat,t.w,t.state,t.ts,t.accepted,t.done,score"
+        fields = "t.id,t.c,t.cat,t.w,t.state,t.ts,t.accepted,t.done,t.seed,score,ratings.note"
         where = ""
         if role in ["user", "staff"]:
-            fields += ",t.summary,t.reply,t.revoked"
+            fields += ",t.summary,t.reply,t.revoked,t.followup,t.followup_reply"
             where = " where " + (
                 "r.u=?" if role == "user" else "t.w=? and t.revoked is null"
             )
@@ -584,13 +660,41 @@ def backlog(a):
                from tickets where state in ('pending','assigned') group by state""", (now,))]
 
 
+def gaps(a):
+    with tx() as d:
+        guard(d, a, "ops", "admin")
+        pending = {
+            row["cat"]: row["n"]
+            for row in d.execute(
+                "select cat,count(*) n from tickets where state='pending' group by cat"
+            )
+        }
+        online = {}
+        for row in d.execute(loadsql):
+            if row["online"]:
+                for cat in row["skills"].split(","):
+                    online[cat] = online.get(cat, 0) + 1
+        return [
+            {
+                "类别": cat,
+                "待分配": pending.get(cat, 0),
+                "在线可接": online.get(cat, 0),
+                "缺口": "有需求但无在线人员"
+                if pending.get(cat, 0) and not online.get(cat)
+                else "",
+            }
+            for cat in cats
+            if pending.get(cat, 0) or cat == "家庭"
+        ]
+
+
 def logs(a):
     with tx() as d:
         guard(d, a, "admin", "ops")
         return d.execute("select * from events order by ts desc").fetchall()
 
 
-def change(a, t, action, value=None):
+def change(a, t, action, value=None, note=None):
     with tx() as d:
         role = guard(d, a, "user", "staff")
         x = d.execute(
@@ -604,7 +708,22 @@ def change(a, t, action, value=None):
             if action == "rate":
                 check(state == "done" and type(value) == int and 1 <= value <= 5)
                 check(not d.execute("select 1 from ratings where t=?", (t,)).fetchone())
-                d.execute("insert into ratings values(?,?)", (t, value))
+                text = (note or "").strip()
+                check(len(text) <= 200)
+                d.execute(
+                    "insert into ratings(t,score,note) values(?,?,?)",
+                    (t, value, text or None),
+                )
+            elif action == "followup":
+                text = (value or "").strip()
+                check(
+                    state == "processing"
+                    and not x["revoked"]
+                    and not x["followup"]
+                    and text
+                    and len(text) <= 300
+                )
+                d.execute("update tickets set followup=? where id=?", (text, t))
             else:
                 check(
                     action in ("cancel", "revoke")
@@ -612,7 +731,7 @@ def change(a, t, action, value=None):
                     and (action == "revoke" or state != "done")
                 )
                 d.execute(
-                    "update tickets set state=case when state='done' then state else 'cancelled' end,summary=null,reply=null,revoked=? where id=?",
+                    "update tickets set state=case when state='done' then state else 'cancelled' end,summary=null,reply=null,followup=null,followup_reply=null,revoked=? where id=?",
                     (time.time(), t),
                 )
         elif action == "accept":
@@ -626,8 +745,20 @@ def change(a, t, action, value=None):
             d.execute(
                 "update tickets set state='processing',reply=? where id=?", (value, t)
             )
+        elif action == "answer":
+            text = (value or "").strip()
+            check(
+                state == "processing"
+                and x["followup"]
+                and not x["followup_reply"]
+                and text
+                and len(text) <= 500
+            )
+            d.execute("update tickets set followup_reply=? where id=?", (text, t))
         else:
             check(action == "finish" and state == "processing")
+            if x["followup"] and not x["followup_reply"]:
+                raise ValueError("用户已追问，请先补充回复再完成服务")
             d.execute(
                 "update tickets set state='done',done=? where id=?", (time.time(), t)
             )
@@ -651,14 +782,34 @@ def stats(a, days=30):
         k, f, w, s, z, p = query(
             "select count(*),sum(state='done'),avg((accepted-ts)/60),avg(score),count(score),count(accepted) from tickets left join ratings on t=id"
         ).fetchone()
+        saved = d.execute(
+            "select count(*) from reports where ts between ? and ? and body is not null and deleted=0",
+            (now - days * 86400, now),
+        ).fetchone()[0]
+        granted = d.execute(
+            "select count(*) from rooms where ts between ? and ? and summary is not null",
+            (now - days * 86400, now),
+        ).fetchone()[0]
+        seed_n, live_n, live_done, pending_wait = d.execute(
+            """select sum(seed=1), sum(seed=0), sum(seed=0 and state='done'),
+                      avg(case when state='pending' then (?-ts)/60 end)
+               from tickets where ts between ? and ?""",
+            (now, now - days * 86400, now),
+        ).fetchone()
         metrics = {
             "报告": n,
+            "保存率": saved / n if n else None,
             "进入树洞率": e / n if n else None,
             "会话": m,
+            "授权率": granted / m if m else None,
             "转人工率": h / m if m else None,
             "工单": k,
+            "种子工单": seed_n or 0,
+            "业务工单": live_n or 0,
             "完成率": f / k if k else None,
+            "业务完成率": live_done / live_n if live_n else None,
             "平均等待(分)": w,
+            "待分配等待(分)": pending_wait,
             "已接样本": p,
             "满意度": s,
             "评分份数": z,

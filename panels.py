@@ -4,7 +4,7 @@ import decisions as f, core as k
 
 def finance(a):
     k.roster(a)
-    st.caption("模拟独立台账 · 单位 元 · 不关联人工工单，不执行支付")
+    st.caption("模拟独立台账 · 单位 元 · 不读取工单完成量、等待时长或满意度，不执行支付，也不能用当前演示工单推导利润。")
     d = pd.DataFrame(
         f.monthly, columns="月份 收入 成本 成本预算 推广预算 推广发生".split()
     )

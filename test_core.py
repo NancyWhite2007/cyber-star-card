@@ -8,7 +8,7 @@ u = "luna"
 
 class Test(unittest.TestCase):
     def setUp(self):
-        t = tempfile.TemporaryDirectory()
+        t = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(t.cleanup)
         k.DB = t.name + "/db"
         k.online = False
