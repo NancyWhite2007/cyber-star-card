@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.10" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.11" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -406,22 +406,27 @@ def chat():
                 go("我的工单",tid=active["id"])
         else:
             st.caption("本会话暂无在办工单，可发起申请。")
-        st.caption("可自愿转接员工，由服务工作台完成反馈；演示中使用角色切换模拟真实客服流程。")
+            st.caption("可自愿转接员工，由服务工作台完成反馈。" + ("协作模式下请退出后用对应账号重新登录。" if collab else "公开演示可用同页角色切换模拟客服流程。"))
         st.caption(
             "按在线排班受理，无固定值守时间。同会话仅限一张在办单，结束后可再次申请，无法保证即时回复。"
         )
         if not active:
             context = k.service_context(a, c)
             suggested = context["suggested"] if context["suggested"] in k.cats else k.cats[0]
-            summaries = [context["summary"]] if context["summary"] else []
-            summaries += [text for text in ("希望制定一份复习计划", "想安排休息时间") if text not in summaries]
-            cat = st.selectbox("类别", k.cats, index=k.cats.index(suggested), key=f"apply_cat_{c}")
+            cat = st.selectbox("类别", k.cats, index=k.cats.index(suggested), key=f"apply_cat_{c}_{suggested}")
+            summaries = k.topic_summaries(cat)
             with st.form(f"human{c}", clear_on_submit=True):
-                s = st.text_area("仅向本单负责人提供以下文字", value=context["summary"], max_chars=300) if private else st.selectbox("授权摘要", summaries)
+                s = st.text_area("仅向本单负责人提供以下文字", value=summaries[0], max_chars=300) if private else st.selectbox("授权摘要", summaries, key=f"apply_summary_{c}_{cat}")
                 for note in k.consistency_notes(context["suggested"], cat, s if isinstance(s, str) else ""):
                     st.warning(note + " 仍可继续提交，摘要也可以改。")
+                hints = []
+                if context["topic"]:
+                    hints.append(f"报告主题「{context['topic']}」")
+                if context["inferred"]:
+                    hints.append(f"最近对话「{context['inferred']}」")
                 if context["suggested"]:
-                    st.caption(f"已按当前话题预选「{context['suggested']}」。类别与话题不一致时会提示，不会直接拦截。")
+                    source = "和".join(hints) if hints else "当前话题"
+                    st.caption(f"已参考{source}，预选「{context['suggested']}」。类别与话题不一致时会提示，不会直接拦截。")
                 ok = st.checkbox("我单独授权人工服务读取上述摘要")
                 if st.form_submit_button("确认申请",type="primary",use_container_width=True):
                     if not ok or not str(s).strip():
@@ -561,8 +566,10 @@ def orders():
             st.info(
                 f"当前状态：{states[s]} ｜ 自申请起等待 {waited(clock['applied'])} ｜ 当前状态已停留 {waited(clock['state'])} ｜ {matched}"
             )
-            if x["w"] and x["owner_online"] == 0:
-                st.warning("负责人已离线。未完成工单应退回待分配，供给恢复后可重试匹配。")
+            if x["w"] and x["owner_online"] == 0 and x["seed"]:
+                st.caption("这是种子工单，仍留在原负责人名下，不会自动重派进真实负荷。")
+            elif x["w"] and x["owner_online"] == 0:
+                st.warning("负责人已离线。未完成业务工单应退回待分配，供给恢复后可重试匹配。")
             if s == "pending" and role == "user":
                 st.warning("暂无在线匹配人员，申请已进入队列。可继续等待，或取消本次申请。")
             elif s == "pending":
@@ -736,18 +743,18 @@ def dashboard():
         if st.button("更新排班"):
             k.configure(a, w, cat, on)
             k.extra(a, w, extra)
-            pending_before_retry = sum(x["state"] == "pending" for x in k.tickets(a))
+            pending_before_retry = sum(x["state"] == "pending" and not x["seed"] for x in k.tickets(a))
             k.retry(a)
-            matched = pending_before_retry - sum(x["state"] == "pending" for x in k.tickets(a))
+            matched = pending_before_retry - sum(x["state"] == "pending" and not x["seed"] for x in k.tickets(a))
             S.notice = (
                 f"{k.display_name(w)} · {cat} · "
-                + ("在线" if on else "离线，未完成工单已退回待分配")
+                + ("在线" if on else "离线，未完成业务工单已退回待分配，种子工单仍留在原负责人名下")
                 + f" · 已自动重试待分配，新匹配 {matched} 张"
             )
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.10" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.11" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
@@ -766,7 +773,7 @@ try:
                     st.rerun()
             st.caption("演示账号：Nancy · Service Staff-A 至 E · Operations · System Administrator")
             if collab:
-                st.caption("本机协作模式使用文件库。每个浏览器各自登录一个账号，刷新后工单仍在。预置密码均为 Star!2026。通知只出现在本应用侧栏，不会发短信或邮件。")
+                st.caption("本机协作模式使用文件库。每个浏览器各自登录一个账号，刷新后工单仍在。同页交接已关闭，换角色请退出后重新登录。预置密码均为 Star!2026。通知只出现在本应用侧栏，不会发短信或邮件。")
             else:
                 st.caption("公开演示用同一标签页切换角色，便于课堂展示。每个浏览器会话使用独立内存库，刷新或新开标签页后本次数据可能清空。本机多人协作请用 STARCARD_COLLAB=1 启动。")
         if private:
@@ -827,8 +834,8 @@ try:
             p, use_container_width=True, type="primary" if page == p else "secondary",icon=NAV_ICONS[p]
         ):
             go(p)
-    if not private:
-        # Explicit same-tab hand-off, no previous identity's widget state retained.
+    if not private and not collab:
+        # Explicit same-tab hand-off, no previous identity's widget state retained. Public demo only.
         target_options=k.DEMO_ACCOUNTS
         options=[n for n in target_options if n!=a]
         current_ticket=next((t for t in k.tickets(a) if t["id"]==S.get("tid")),None)

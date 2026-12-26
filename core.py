@@ -149,6 +149,15 @@ TOPIC_SUMMARIES = {
     "每日灵感": "希望确定今天的一个小行动",
     "家庭": "希望梳理家庭沟通",
 }
+TOPIC_SUMMARY_OPTIONS = {
+    "学业": ("希望制定一份复习计划", "想安排一周复习节奏"),
+    "职业": ("希望梳理职业选择", "想比较两个尝试方向"),
+    "人际关系": ("希望改善一次沟通", "想准备一次需要说清的对话"),
+    "自我认知": ("希望安排一段休息时间", "想看清自己眼下最在意的事"),
+    "情感探索": ("希望梳理自己的感受", "想分清事实和自己的感受"),
+    "每日灵感": ("希望确定今天的一个小行动", "想先完成一件最小的事"),
+    "家庭": ("希望梳理家庭沟通", "想准备一次和家人的谈话"),
+}
 # Extra skills keep primary categories and academic load ranking unchanged.
 # Family stays uncovered until an administrator brings D online with that skill.
 DEMO_EXTRA_SKILLS = {
@@ -201,6 +210,10 @@ def infer_topic(text):
     return hits[0] if len(hits) == 1 else None
 
 
+def topic_summaries(cat):
+    return list(TOPIC_SUMMARY_OPTIONS.get(cat) or TOPIC_SUMMARY_OPTIONS["学业"])
+
+
 def service_context(a, c):
     with tx() as d:
         room = own(d, a, c)
@@ -210,14 +223,14 @@ def service_context(a, c):
                 "select topic from reports where id=? and u=?", (room["r"], a)
             ).fetchone()
             topic = report[0] if report else None
-        chat = " ".join(
+        questions = [
             row[0]
             for row in d.execute(
                 "select question from messages where c=? order by id", (c,)
             )
-        )
-        inferred = infer_topic(chat)
-        suggested = topic if topic in cats else inferred
+        ]
+        inferred = next((topic for topic in (infer_topic(question) for question in reversed(questions)) if topic), None)
+        suggested = inferred if inferred in cats else topic if topic in cats else None
         return {
             "topic": topic,
             "inferred": inferred,
@@ -697,23 +710,71 @@ def roster(a):
         return d.execute(loadsql).fetchall()
 
 
+def _staff_skills(d, worker):
+    return {
+        row[0]
+        for row in d.execute("select cat from skills where w=?", (worker,))
+    }
+
+
+def _return_pending(d, actor, ticket, worker, reason, worker_body, owner_body, manager_body):
+    d.execute(
+        "update tickets set w=null,state='pending',reply=null,followup=null,followup_reply=null where id=?",
+        (ticket,),
+    )
+    _settle(d, ticket, ("assigned", "matched", "accepted", "replied", "followup", "answered"))
+    _log(d, ticket, actor, "退回待分配", worker, None, reason)
+    _notice(d, worker, "released", ticket, worker_body)
+    owner = _owner(d, ticket)
+    _notice(d, owner, "queued", ticket, owner_body)
+    for manager in _managers(d):
+        _notice(d, manager, "pending", ticket, manager_body)
+
+
 def _release_offline(d, actor, worker):
     rows = d.execute(
-        "select id,w from tickets where w=? and state not in ('done','cancelled')",
+        "select id,w from tickets where w=? and seed=0 and state not in ('done','cancelled')",
         (worker,),
     ).fetchall()
     for row in rows:
-        d.execute(
-            "update tickets set w=null,state='pending',reply=null,followup=null,followup_reply=null where id=?",
-            (row["id"],),
+        _return_pending(
+            d,
+            actor,
+            row["id"],
+            worker,
+            "负责人已离线",
+            f"工单 #{row['id']} 因你离线已退回待分配",
+            f"工单 #{row['id']} 负责人员已离线，正在重新排队",
+            f"工单 #{row['id']} 待分配，负责人员已离线",
         )
-        _log(d, row["id"], actor, "退回待分配", worker, None, "负责人已离线")
-        _notice(d, worker, "released", row["id"], f"工单 #{row['id']} 因你离线已退回待分配")
-        owner = _owner(d, row["id"])
-        _notice(d, owner, "queued", row["id"], f"工单 #{row['id']} 负责人员已离线，正在重新排队")
-        for manager in _managers(d):
-            _notice(d, manager, "pending", row["id"], f"工单 #{row['id']} 待分配，负责人员已离线")
     return len(rows)
+
+
+def _release_ineligible(d, actor, worker):
+    online = d.execute("select online from staff where name=?", (worker,)).fetchone()
+    if not online or not online[0]:
+        return 0
+    skills = _staff_skills(d, worker)
+    rows = d.execute(
+        "select id,w,cat from tickets where w=? and seed=0 and state not in ('done','cancelled')",
+        (worker,),
+    ).fetchall()
+    released = 0
+    for row in rows:
+        if row["cat"] in skills:
+            continue
+        _return_pending(
+            d,
+            actor,
+            row["id"],
+            worker,
+            "负责人已不能接该类",
+            f"工单 #{row['id']} 因你已不能接该类，已退回待分配",
+            f"工单 #{row['id']} 负责人员已不能接该类，正在重新排队",
+            f"工单 #{row['id']} 待分配，负责人员已不能接该类",
+        )
+        released += 1
+    return released
 
 
 def configure(a, w, cat, on):
@@ -736,16 +797,23 @@ def configure(a, w, cat, on):
 def extra(a, w, cats2):
     with tx() as d:
         guard(d, a, "admin")
+        primary = d.execute("select cat from staff where name=?", (w,)).fetchone()
+        check(primary)
         for cat in cats2:
             check(cat in cats)
-            d.execute("insert or ignore into skills values(?,?)", (w, cat))
+        d.execute("delete from skills where w=?", (w,))
+        d.execute("insert into skills values(?,?)", (w, primary[0]))
+        for cat in cats2:
+            if cat != primary[0]:
+                d.execute("insert or ignore into skills values(?,?)", (w, cat))
+        _release_ineligible(d, a, w)
 
 
 def retry(a):
     with tx() as d:
         guard(d, a, "admin", "ops")
         for (t,) in d.execute(
-            "select id from tickets where state='pending' order by ts,id"
+            "select id from tickets where state='pending' and seed=0 order by ts,id"
         ).fetchall():
             _assign(d, a, t)
 
@@ -782,6 +850,8 @@ def _assign(d, a, t, w=None):
     )
     if not w:
         check(not row["w"])
+        if row["seed"]:
+            return
         if not options:
             last = d.execute(
                 "select action,reason from events where t=? order by id desc limit 1",
@@ -797,7 +867,11 @@ def _assign(d, a, t, w=None):
         w = options[0]
     check(w in options)
     d.execute("update staff set last=? where name=?", (time.time(), w))
-    d.execute("update tickets set w=?,state='assigned',reply=null where id=?", (w, t))
+    d.execute(
+        "update tickets set w=?,state='assigned',reply=null,followup=null,followup_reply=null where id=?",
+        (w, t),
+    )
+    why = why + (" · 已清空原反馈和追问" if row["w"] else "")
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
     _settle(d, t, ("pending", "queued", "assigned", "matched", "accepted", "replied", "followup", "answered"))
     if row["w"] and row["w"] != w:
