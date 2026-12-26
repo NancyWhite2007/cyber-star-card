@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.13" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.14" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -524,37 +524,51 @@ def orders():
     if rows:
         seed_rows = [x for x in rows if x["seed"]]
         live_only = [x for x in rows if not x["seed"]]
-        locator = live_only if role == "staff" and live_only else rows
-        if role == "staff" and seed_rows and live_only:
-            st.caption(f"种子工单单独列出：{len(seed_rows)} 张，不进入上面的业务定位列表。")
-        ordered = sorted(locator, key=lambda x:(x["state"] not in active_states,x["ts"] if x["state"] in active_states else -x["ts"],x["id"]))
-        items = {x["id"]:x for x in ordered}
-        selected = S.get("tid")
-        if selected not in items:
-            selected = None
-        idx = list(items).index(selected) if selected in items else 0
-        chosen = st.selectbox("定位工单",list(items),index=idx,key=f"ticket_choice_{selected}",
-            format_func=lambda i:f"#{i} · {items[i]['cat']} · {states[items[i]['state']]} · {k.display_name(items[i]['w']) or '未分配'}")
-        if chosen != S.get("tid") and not (role == "staff" and S.get("seed_ticket_choice")):
-            if role=="user":
-                room = next(r for r in k.rooms(a) if r["id"]==items[chosen]["c"])
-                if S.get("cid") != room["id"]:
-                    S.pop("draw",None); S.pop("body",None)
-                    S.update(cid=room["id"],journey_report=room["r"])
-            S.tid=chosen
-            st.rerun()
-        if role == "staff" and seed_rows and live_only:
-            seed_items = {x["id"]: x for x in seed_rows}
-            seed_choice = st.selectbox(
-                "种子工单",
-                [None] + list(seed_items),
-                format_func=lambda i: "不查看种子工单" if i is None else f"#{i} · {seed_items[i]['cat']} · {states[seed_items[i]['state']]} · 种子",
-                key="seed_ticket_choice",
-            )
-            if seed_choice:
-                chosen = seed_choice
-                items = {**items, **seed_items}
-        rows=[items[chosen]]
+        if role == "staff" and not live_only:
+            st.info("当前没有业务工单。种子排班样本只用于负荷演示，不进入接单和处理。")
+            if seed_rows:
+                seed_items = {x["id"]: x for x in seed_rows}
+                seed_choice = st.selectbox(
+                    "种子工单",
+                    [None] + list(seed_items),
+                    format_func=lambda i: "不查看种子工单" if i is None else f"#{i} · {seed_items[i]['cat']} · {states[seed_items[i]['state']]} · 种子",
+                    key="seed_ticket_choice",
+                )
+                rows = [seed_items[seed_choice]] if seed_choice else []
+            else:
+                rows = []
+        else:
+            locator = live_only if role == "staff" else rows
+            if role == "staff" and seed_rows:
+                st.caption(f"种子工单单独列出：{len(seed_rows)} 张，不进入上面的业务定位列表。")
+            ordered = sorted(locator, key=lambda x:(x["state"] not in active_states,x["ts"] if x["state"] in active_states else -x["ts"],x["id"]))
+            items = {x["id"]:x for x in ordered}
+            selected = S.get("tid")
+            if selected not in items:
+                selected = None
+            idx = list(items).index(selected) if selected in items else 0
+            chosen = st.selectbox("定位工单",list(items),index=idx,key=f"ticket_choice_{selected}",
+                format_func=lambda i:f"#{i} · {items[i]['cat']} · {states[items[i]['state']]} · {k.display_name(items[i]['w']) or '未分配'}")
+            if chosen != S.get("tid") and not (role == "staff" and S.get("seed_ticket_choice")):
+                if role=="user":
+                    room = next(r for r in k.rooms(a) if r["id"]==items[chosen]["c"])
+                    if S.get("cid") != room["id"]:
+                        S.pop("draw",None); S.pop("body",None)
+                        S.update(cid=room["id"],journey_report=room["r"])
+                S.tid=chosen
+                st.rerun()
+            if role == "staff" and seed_rows:
+                seed_items = {x["id"]: x for x in seed_rows}
+                seed_choice = st.selectbox(
+                    "种子工单",
+                    [None] + list(seed_items),
+                    format_func=lambda i: "不查看种子工单" if i is None else f"#{i} · {seed_items[i]['cat']} · {states[seed_items[i]['state']]} · 种子",
+                    key="seed_ticket_choice",
+                )
+                if seed_choice:
+                    chosen = seed_choice
+                    items = {**items, **seed_items}
+            rows=[items[chosen]]
     for x in rows:
         i = x["id"]
         s = x["state"]
@@ -600,8 +614,12 @@ def orders():
                     st.info(f"评分 {x['score']} / 5" + (f" · {x['note']}" if x["note"] else ""))
             elif x["score"]:
                 st.info(f"评分 {x['score']} / 5" + (f" · {x['note']}" if x["note"] else ""))
-            if role == "user" and any(event["action"] == "转派" for event in k.timeline(a, i)):
-                st.caption("已更换负责人。此前反馈和追问已清空，需由新负责人重新接单。")
+            if (
+                role == "user"
+                and s in ("pending", "assigned")
+                and any(event["action"] in ("转派", "退回待分配") for event in k.timeline(a, i))
+            ):
+                st.caption("负责人已变更。此前反馈和追问已清空，需由新负责人重新接单。")
             if role == "user":
                 if s == "processing" and x["reply"] and not x["followup"] and not x["revoked"]:
                     follow = st.text_input("还可以追问一次", max_chars=300, key=f"f{i}") if private else st.selectbox("还可以追问一次", ["还想确认下一步先做什么", "这一步大概需要准备什么"], key=f"f{i}")
@@ -781,7 +799,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.13" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.14" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")

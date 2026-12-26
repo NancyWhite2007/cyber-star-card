@@ -59,26 +59,29 @@ def filter_view(a):
         "工单按申请日与当前负责人筛选。转人工按同期业务会话去重，种子会话不计入分子和分母。"
     )
     st.metric("转人工会话占比",f"{n/m:.1%}" if m else "暂无数据",help=f"匹配会话 {n} / 同期会话 {m}")
+    live = df[df.种子 == 0] if len(df) else df
     if len(df):
-        live = df[df.种子 == 0]
         seed_n = int((df.种子 == 1).sum())
         st.write(
             f"业务完成 {(live.状态=='done').sum()}/{len(live)}　种子工单 {seed_n}　评分 {live.评分.count()} 份　均分 "
             + (str(round(live.评分.mean(), 2)) if live.评分.count() else "暂无数据")
         )
-        st.caption("完成数、评分份数和均分只统计业务工单。种子工单单独列出，不计入业务完成分母。")
+        st.caption("完成数、评分份数、均分、柱状图和筛选内在办只统计业务工单。种子工单单独列出，并保留在下方明细。")
         labels=dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消")
-        plot=df.assign(状态=df.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")
-        st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack",color_discrete_map={"待分配":"#d9a7f3","待接单":"#779ce1","已接单":"#b2a0ff","处理中":"#f1c57a","已完成":"#6edfc0","已取消":"#dc8ba1"}).update_xaxes(type="category").update_yaxes(dtick=1,gridcolor="#37516d55").update_layout(height=300,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",margin=dict(l=10,r=10,t=12,b=10)),use_container_width=True)
+        if len(live):
+            plot=live.assign(状态=live.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")
+            st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack",color_discrete_map={"待分配":"#d9a7f3","待接单":"#779ce1","已接单":"#b2a0ff","处理中":"#f1c57a","已完成":"#6edfc0","已取消":"#dc8ba1"}).update_xaxes(type="category").update_yaxes(dtick=1,gridcolor="#37516d55").update_layout(height=300,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",margin=dict(l=10,r=10,t=12,b=10)),use_container_width=True)
+        else:
+            st.caption("当前筛选下没有业务工单。种子工单只出现在下方明细。")
     else:
         st.info("暂无数据")
-    active = df[~df.状态.isin(["done", "cancelled"])]
+    active = live[~live.状态.isin(["done", "cancelled"])] if len(live) else live
     st.dataframe(
         [
             {
                 "人员": k.display_name(r["name"]),
                 "全局在办": r["n"],
-                "筛选内在办": int((active.人员 == r["name"]).sum()),
+                "筛选内在办": int((active.人员 == r["name"]).sum()) if len(active) else 0,
             }
             for r in k.roster(a)
         ]

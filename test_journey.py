@@ -136,7 +136,11 @@ class Journey(unittest.TestCase):
             row=next(item for item in k.tickets("luna") if item["id"]==ticket)
             self.assertEqual(row["state"],"pending")
             self.assertIsNone(row["w"])
+            self.assertIsNone(row["accepted"])
             self.assertEqual(k.timeline("luna",ticket)[-1]["action"],"退回待分配")
+            stats=k.stats("ops")[0]
+            self.assertIsNone(stats["平均等待(分)"])
+            self.assertEqual(stats["已接样本"],0)
             pending=next(x for x in k.backlog("ops") if x["state"]=="pending" and x["seed"]==0)
             self.assertEqual(pending["n"],1)
             business=next((x for x in k.backlog("ops") if x["state"]=="assigned" and x["seed"]==0),{"n":0})
@@ -261,6 +265,59 @@ class Journey(unittest.TestCase):
         finally:
             cloud.session.reset(token)
             db.close()
+
+    def test_return_and_rematch_clears_accept_clock(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            ticket=k.apply("luna",k.room("luna"),"学业","希望制定一份复习计划",True)
+            worker=next(item for item in k.tickets("luna") if item["id"]==ticket)["w"]
+            k.change(worker,ticket,"accept")
+            k.change(worker,ticket,"process","先列清单")
+            k.configure("admin",worker,"学业",0)
+            pending=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(pending["state"],"pending")
+            self.assertIsNone(pending["accepted"])
+            k.configure("admin",worker,"学业",1)
+            k.retry("ops")
+            rematched=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(rematched["state"],"assigned")
+            self.assertIsNone(rematched["accepted"])
+            stats=k.stats("ops")[0]
+            self.assertIsNone(stats["平均等待(分)"])
+            self.assertEqual(stats["已接样本"],0)
+            k.change(rematched["w"],ticket,"accept")
+            accepted=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertIsNotNone(accepted["accepted"])
+            self.assertEqual(k.stats("ops")[0]["已接样本"],1)
+            k.change("luna",ticket,"cancel")
+            ticket=k.apply("luna",k.room("luna"),"自我认知","希望安排一段休息时间",True)
+            k.change("C",ticket,"accept")
+            k.configure("admin","C","学业",1)
+            k.extra("admin","C",[])
+            dropped=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(dropped["state"],"pending")
+            self.assertIsNone(dropped["accepted"])
+            k.extra("admin","C",["自我认知","情感探索"])
+            k.retry("ops")
+            rematched=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(rematched["w"],"C")
+            self.assertIsNone(rematched["accepted"])
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_staff_without_business_ticket_skips_seed_default(self):
+        a=AppTest.from_file("app.py",default_timeout=30).run()
+        next(x for x in a.selectbox if x.label=="演示账号").select("Service Staff-A").run()
+        next(x for x in a.button if x.label=="进入天机阁").click().run()
+        a._run()
+        self.assertFalse(a.exception, str(a.exception))
+        self.assertTrue(any("当前没有业务工单" in (c.value or "") for c in a.info))
+        self.assertFalse(any(x.label=="接单" for x in a.button))
+        self.assertTrue(any(x.label=="种子工单" for x in a.selectbox))
+        self.assertFalse(any(x.label=="定位工单" for x in a.selectbox))
 
     def test_retry_and_deleted_report_metrics(self):
         db=sqlite3.connect(":memory:")

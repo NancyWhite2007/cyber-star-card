@@ -76,7 +76,7 @@ def init(seed=True):
         upgrade.backup(DB)
     with tx() as d:
         v = d.execute("pragma user_version").fetchone()[0]
-        check(v <= 6)
+        check(v <= 7)
         if not v:
             for schema in [
                 "accounts(name text primary key,role text,salt blob,pw blob)",
@@ -127,6 +127,8 @@ def init(seed=True):
             migrate_coverage(d)
         if v < 6:
             migrate_notices(d)
+        if v < 7:
+            migrate_accept_clock(d)
         d.execute("create table if not exists mood_log(u text references accounts, day text, mood text, primary key(u,day))")
         d.execute("create table if not exists action_log(r text primary key references reports, u text references accounts, action text, created real, review text, reviewed real)")
 
@@ -193,6 +195,13 @@ def migrate_notices(d):
     )
     d.execute("create index if not exists notice_user on notices(u,seen,id)")
     d.execute("pragma user_version=6")
+
+
+def migrate_accept_clock(d):
+    d.execute(
+        "update tickets set accepted=null where seed=0 and state in ('pending','assigned')"
+    )
+    d.execute("pragma user_version=7")
 
 
 def infer_topic(text):
@@ -737,7 +746,7 @@ def _staff_skills(d, worker):
 
 def _return_pending(d, actor, ticket, worker, reason, worker_body, owner_body, manager_body):
     d.execute(
-        "update tickets set w=null,state='pending',reply=null,followup=null,followup_reply=null where id=?",
+        "update tickets set w=null,state='pending',reply=null,followup=null,followup_reply=null,accepted=null where id=?",
         (ticket,),
     )
     _settle(d, ticket, ("assigned", "matched", "accepted", "replied", "followup", "answered"))
@@ -884,8 +893,8 @@ def _assign(d, a, t, w=None):
     check(w in options)
     d.execute("update staff set last=? where name=?", (time.time(), w))
     d.execute(
-        "update tickets set w=?,state='assigned',reply=null,followup=null,followup_reply=null,accepted=? where id=?",
-        (w, None if row["w"] else row["accepted"], t),
+        "update tickets set w=?,state='assigned',reply=null,followup=null,followup_reply=null,accepted=null where id=?",
+        (w, t),
     )
     why = why + (" · 已清空原反馈和追问" if row["w"] else "")
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
