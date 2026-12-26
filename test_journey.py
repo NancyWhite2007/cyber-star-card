@@ -80,10 +80,12 @@ class Journey(unittest.TestCase):
             self.assertEqual(stats["会话"],1)
             self.assertEqual(stats["转人工率"],1)
             self.assertEqual(stats["完成率"],1)
+            self.assertEqual(stats["工单"],1)
+            self.assertEqual(stats["业务工单"],1)
             restored = k.resume("luna")
             self.assertIsNone(restored["tid"])
             self.assertEqual(restored["cid"], room)
-            self.assertNotEqual(k.resume("B")["tid"], ticket)
+            self.assertIsNone(k.resume("B")["tid"])
         finally:
             cloud.session.reset(token)
             db.close()
@@ -176,6 +178,7 @@ class Journey(unittest.TestCase):
             self.assertIsNone(moved["reply"])
             self.assertIsNone(moved["followup"])
             self.assertIsNone(moved["followup_reply"])
+            self.assertIsNone(moved["accepted"])
             reason=k.timeline("ops",ticket)[-1]["reason"]
             self.assertIn("已清空原反馈和追问", reason)
             parsed=k.split_assign_reason(reason)
@@ -222,8 +225,39 @@ class Journey(unittest.TestCase):
             k.save("luna",drawn["id"],body)
             room=k.room("luna",drawn["id"],"希望按课程列出本周复习顺序")
             context=k.service_context("luna",room)
+            self.assertEqual(context["summary"],"希望按课程列出本周复习顺序")
             self.assertEqual(k.apply_summary_default(context,"学业",True),"希望按课程列出本周复习顺序")
             self.assertEqual(k.apply_summary_default(context,"人际关系",False),"希望改善一次沟通")
+            bare=k.service_context("luna",k.room("luna"))
+            self.assertFalse(bare["summary"])
+            self.assertEqual(k.apply_summary_default(bare,"学业",True),"希望制定一份复习计划")
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_seed_load_stays_off_business_metrics_and_dispatch(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            seed=next(item for item in k.tickets("ops") if item["seed"] and item["w"]=="B")
+            with self.assertRaises(ValueError):
+                k.dispatch("ops",seed["id"],"A")
+            with self.assertRaises(ValueError):
+                k.change("B",seed["id"],"accept")
+            k.configure("admin","B","学业",0)
+            kept=next(item for item in k.tickets("ops") if item["id"]==seed["id"])
+            self.assertEqual(kept["w"],"B")
+            self.assertEqual(kept["state"],"assigned")
+            with self.assertRaises(ValueError):
+                k.change("B",seed["id"],"accept")
+            k.configure("admin","B","学业",1)
+            stats=k.stats("ops")[0]
+            self.assertEqual(stats["工单"],0)
+            self.assertEqual(stats["种子工单"],10)
+            self.assertIsNone(stats["平均等待(分)"])
+            self.assertIsNone(stats["满意度"])
+            self.assertIsNone(k.resume("B")["tid"])
         finally:
             cloud.session.reset(token)
             db.close()

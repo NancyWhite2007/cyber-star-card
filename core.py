@@ -140,15 +140,6 @@ TOPIC_WORDS = {
     "每日灵感": ("灵感", "今天"),
     "家庭": ("家庭", "父母", "家人", "家里"),
 }
-TOPIC_SUMMARIES = {
-    "学业": "希望制定一份复习计划",
-    "职业": "希望梳理职业选择",
-    "人际关系": "希望改善一次沟通",
-    "自我认知": "希望安排一段休息时间",
-    "情感探索": "希望梳理自己的感受",
-    "每日灵感": "希望确定今天的一个小行动",
-    "家庭": "希望梳理家庭沟通",
-}
 TOPIC_SUMMARY_OPTIONS = {
     "学业": ("希望制定一份复习计划", "想安排一周复习节奏"),
     "职业": ("希望梳理职业选择", "想比较两个尝试方向"),
@@ -259,7 +250,7 @@ def service_context(a, c):
             "topic": topic,
             "inferred": inferred,
             "suggested": suggested,
-            "summary": room["summary"] or TOPIC_SUMMARIES.get(suggested or "", ""),
+            "summary": room["summary"] or "",
         }
 
 
@@ -449,9 +440,8 @@ def resume(a):
         if not row["seed"] and row["state"] not in ("done", "cancelled")
     ]
     if role == "staff":
-        pick = live[0] if live else next((row for row in tickets_ if row["state"] not in ("done", "cancelled")), None)
-        if pick:
-            found["tid"] = pick["id"]
+        if live:
+            found["tid"] = live[0]["id"]
         return found
     if role != "user":
         if live:
@@ -855,7 +845,7 @@ def _log(d, t, a, action, old, new, reason=None):
 
 def _assign(d, a, t, w=None):
     row = d.execute("select * from tickets where id=?", (t,)).fetchone()
-    check(row and row["state"] not in ("done", "cancelled"))
+    check(row and row["state"] not in ("done", "cancelled") and not row["seed"])
     if w and w == row["w"]:
         return
     options = [
@@ -878,8 +868,6 @@ def _assign(d, a, t, w=None):
     )
     if not w:
         check(not row["w"])
-        if row["seed"]:
-            return
         if not options:
             last = d.execute(
                 "select action,reason from events where t=? order by id desc limit 1",
@@ -896,8 +884,8 @@ def _assign(d, a, t, w=None):
     check(w in options)
     d.execute("update staff set last=? where name=?", (time.time(), w))
     d.execute(
-        "update tickets set w=?,state='assigned',reply=null,followup=null,followup_reply=null where id=?",
-        (w, t),
+        "update tickets set w=?,state='assigned',reply=null,followup=null,followup_reply=null,accepted=? where id=?",
+        (w, None if row["w"] else row["accepted"], t),
     )
     why = why + (" · 已清空原反馈和追问" if row["w"] else "")
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
@@ -1072,6 +1060,9 @@ def change(a, t, action, value=None, note=None):
         check(
             x and (x["u"] == a if role == "user" else x["w"] == a and not x["revoked"])
         )
+        if role == "staff":
+            online = d.execute("select online from staff where name=?", (a,)).fetchone()
+            check(online and online[0] and not x["seed"])
         state = x["state"]
         if role == "user":
             if action == "rate":
@@ -1156,11 +1147,6 @@ def stats(a, days=30):
         guard(d, a, "ops", "admin")
         now = time.time()
 
-        def query(sql):
-            return d.execute(
-                sql + " where ts between ? and ?", (now - days * 86400, now)
-            )
-
         n, e = d.execute(
             "select count(*),sum(entered) from reports where deleted=0 and ts between ? and ?",
             (now - days * 86400, now),
@@ -1178,8 +1164,11 @@ def stats(a, days=30):
                and exists (select 1 from tickets s where s.c=r.id and s.seed=1)""",
             (now - days * 86400, now),
         ).fetchone()[0]
-        k, f, w, s, z, p = query(
-            "select count(*),sum(state='done'),avg((accepted-ts)/60),avg(score),count(score),count(accepted) from tickets left join ratings on t=id"
+        k, f, w, s, z, p = d.execute(
+            """select count(*),sum(state='done'),avg((accepted-ts)/60),avg(score),count(score),count(accepted)
+               from tickets left join ratings on t=id
+               where seed=0 and ts between ? and ?""",
+            (now - days * 86400, now),
         ).fetchone()
         saved = d.execute(
             "select count(*) from reports where ts between ? and ? and body is not null and deleted=0",

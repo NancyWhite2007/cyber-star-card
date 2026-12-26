@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.12" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.13" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -600,6 +600,8 @@ def orders():
                     st.info(f"评分 {x['score']} / 5" + (f" · {x['note']}" if x["note"] else ""))
             elif x["score"]:
                 st.info(f"评分 {x['score']} / 5" + (f" · {x['note']}" if x["note"] else ""))
+            if role == "user" and any(event["action"] == "转派" for event in k.timeline(a, i)):
+                st.caption("已更换负责人。此前反馈和追问已清空，需由新负责人重新接单。")
             if role == "user":
                 if s == "processing" and x["reply"] and not x["followup"] and not x["revoked"]:
                     follow = st.text_input("还可以追问一次", max_chars=300, key=f"f{i}") if private else st.selectbox("还可以追问一次", ["还想确认下一步先做什么", "这一步大概需要准备什么"], key=f"f{i}")
@@ -617,38 +619,46 @@ def orders():
                         act("取消申请", "cancel")
                     act("撤回人工授权并清除回复（未完成单将取消）", "revoke")
             elif role == "staff":
-                if s == "assigned":
-                    act("接单", "accept")
-                if s == "accepted":
-                    act(
-                        "记录处理",
-                        "process",
-                        st.text_input("给用户的回复", key=f"r{i}", max_chars=500) if private else st.selectbox("员工服务示例反馈",["先列清单，再按期限排序","今天先完成最小任务"],key=f"r{i}"),
-                    )
-                if s == "processing":
-                    if x["followup"] and not x["followup_reply"]:
-                        answer = st.text_input("回复用户追问", key=f"a{i}", max_chars=500) if private else st.selectbox("补充回复示例", ["先完成最小任务，再决定是否继续"], key=f"a{i}")
-                        if st.button("提交补充回复", key=f"answer{i}", type="primary"):
-                            k.change(a, i, "answer", answer)
-                            st.rerun()
-                    elif not x["followup"] or x["followup_reply"]:
-                        act("完成服务", "finish")
+                if x["seed"]:
+                    st.caption("这是种子排班样本，用于负荷演示，不进入接单和处理。")
+                elif x["owner_online"] == 0:
+                    st.warning("你当前离线，不能接单或处理工单。")
+                else:
+                    if s == "assigned":
+                        act("接单", "accept")
+                    if s == "accepted":
+                        act(
+                            "记录处理",
+                            "process",
+                            st.text_input("给用户的回复", key=f"r{i}", max_chars=500) if private else st.selectbox("员工服务示例反馈",["先列清单，再按期限排序","今天先完成最小任务"],key=f"r{i}"),
+                        )
+                    if s == "processing":
+                        if x["followup"] and not x["followup_reply"]:
+                            answer = st.text_input("回复用户追问", key=f"a{i}", max_chars=500) if private else st.selectbox("补充回复示例", ["先完成最小任务，再决定是否继续"], key=f"a{i}")
+                            if st.button("提交补充回复", key=f"answer{i}", type="primary"):
+                                k.change(a, i, "answer", answer)
+                                st.rerun()
+                        elif not x["followup"] or x["followup_reply"]:
+                            act("完成服务", "finish")
             elif s not in ("done", "cancelled"):
-                opts = [
-                    p["name"]
-                    for p in k.roster(a)
-                    if p["online"]
-                    and x["cat"] in p["skills"].split(",")
-                    and p["name"] != x["w"]
-                ]
-                if s == "pending" and st.button("重新匹配", key=f"p{i}"):
-                    k.dispatch(a, i)
-                    st.rerun()
-                if opts:
-                    w = st.selectbox("指定在线人员", opts, key=f"w{i}",format_func=k.display_name)
-                    if st.button("派单或转派", key=f"d{i}"):
-                        k.dispatch(a, i, w)
+                if x["seed"]:
+                    st.caption("这是种子排班样本，留在原负责人名下，不进入手动派单或转派。")
+                else:
+                    opts = [
+                        p["name"]
+                        for p in k.roster(a)
+                        if p["online"]
+                        and x["cat"] in p["skills"].split(",")
+                        and p["name"] != x["w"]
+                    ]
+                    if s == "pending" and st.button("重新匹配", key=f"p{i}"):
+                        k.dispatch(a, i)
                         st.rerun()
+                    if opts:
+                        w = st.selectbox("指定在线人员", opts, key=f"w{i}",format_func=k.display_name)
+                        if st.button("派单或转派", key=f"d{i}"):
+                            k.dispatch(a, i, w)
+                            st.rerun()
             show_timeline(i)
     if role in ("ops", "admin"):
         st.subheader("流转日志")
@@ -677,7 +687,7 @@ def dashboard():
     days = st.radio("滚动窗口（天）", [7, 30, 90], horizontal=True)
     st.button("刷新数据")
     st.caption(
-        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告。会话、转人工率、AI 摘要授权率和完成率只统计业务对象；种子会话和种子工单单独列出。等待取首次接单减申请，满意度按有效评分。不要把演示口径写成真实绩效。"
+        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告。会话、转人工率、AI 摘要授权率、工单、完成率、平均等待、满意度和评价覆盖率只统计业务对象；种子会话和种子工单单独列出。等待取首次接单减申请，满意度按有效评分。不要把演示口径写成真实绩效。"
     )
     gap_rows = k.gaps(a)
     if gap_rows:
@@ -711,8 +721,13 @@ def dashboard():
             )
     st.subheader("实时负荷 · 全部未完成且未取消")
     staff = [dict(x) for x in k.roster(a)]
-    st.caption("默认在线覆盖：A 学业与每日灵感，B 学业，C 学业、自我认知与情感探索，E 职业与人际关系。D 离线表示当前不接新单。家庭默认没有在线人员，需先补技能并上线，再重试。")
-    st.dataframe([{"人员":k.display_name(r["name"]),"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"]} for r in staff],hide_index=True,use_container_width=True)
+    live_load, seed_load = {}, {}
+    for ticket in k.tickets(a):
+        if ticket["w"] and ticket["state"] not in ("done", "cancelled"):
+            bucket = seed_load if ticket["seed"] else live_load
+            bucket[ticket["w"]] = bucket.get(ticket["w"], 0) + 1
+    st.caption("默认在线覆盖：A 学业与每日灵感，B 学业，C 学业、自我认知与情感探索，E 职业与人际关系。D 离线表示当前不接新单。家庭默认没有在线人员，需先补技能并上线，再重试。在办量含种子排班样本，用于派单排序；业务在办和种子在办分开列出。")
+    st.dataframe([{"人员":k.display_name(r["name"]),"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"],"业务在办":live_load.get(r["name"],0),"种子在办":seed_load.get(r["name"],0)} for r in staff],hide_index=True,use_container_width=True)
     if role == "admin":
         if private:
             with st.expander("新增服务人员"):
@@ -766,7 +781,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.12" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.13" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")

@@ -63,10 +63,10 @@ def filter_view(a):
         live = df[df.种子 == 0]
         seed_n = int((df.种子 == 1).sum())
         st.write(
-            f"业务完成 {(live.状态=='done').sum()}/{len(live)}　种子工单 {seed_n}　评分 {df.评分.count()} 份　均分 "
-            + (str(round(df.评分.mean(), 2)) if df.评分.count() else "暂无数据")
+            f"业务完成 {(live.状态=='done').sum()}/{len(live)}　种子工单 {seed_n}　评分 {live.评分.count()} 份　均分 "
+            + (str(round(live.评分.mean(), 2)) if live.评分.count() else "暂无数据")
         )
-        st.caption("完成数只统计业务工单。种子工单单独列出，不计入业务完成分母。")
+        st.caption("完成数、评分份数和均分只统计业务工单。种子工单单独列出，不计入业务完成分母。")
         labels=dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消")
         plot=df.assign(状态=df.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")
         st.plotly_chart(px.bar(plot,x="日期",y="工单数",color="状态",barmode="stack",color_discrete_map={"待分配":"#d9a7f3","待接单":"#779ce1","已接单":"#b2a0ff","处理中":"#f1c57a","已完成":"#6edfc0","已取消":"#dc8ba1"}).update_xaxes(type="category").update_yaxes(dtick=1,gridcolor="#37516d55").update_layout(height=300,paper_bgcolor="rgba(0,0,0,0)",plot_bgcolor="rgba(0,0,0,0)",margin=dict(l=10,r=10,t=12,b=10)),use_container_width=True)
