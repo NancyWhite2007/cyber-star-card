@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.14" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.15" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -705,7 +705,7 @@ def dashboard():
     days = st.radio("滚动窗口（天）", [7, 30, 90], horizontal=True)
     st.button("刷新数据")
     st.caption(
-        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告。会话、转人工率、AI 摘要授权率、工单、完成率、平均等待、满意度和评价覆盖率只统计业务对象；种子会话和种子工单单独列出。等待取首次接单减申请，满意度按有效评分。不要把演示口径写成真实绩效。"
+        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告。会话、转人工率、AI 摘要授权率、工单、完成率、平均等待、满意度和评价覆盖率只统计业务对象；种子会话和种子工单单独列出。等待取本次接单减最近一次派单或转派，满意度按有效评分。不要把演示口径写成真实绩效。"
     )
     gap_rows = k.gaps(a)
     if gap_rows:
@@ -786,8 +786,7 @@ def dashboard():
         )
         on = st.checkbox("在线", bool(row["online"]), key="on" + w)
         if st.button("更新排班"):
-            k.configure(a, w, cat, on)
-            k.extra(a, w, extra)
+            k.save_roster(a, w, cat, extra, on)
             pending_before_retry = sum(x["state"] == "pending" and not x["seed"] for x in k.tickets(a))
             k.retry(a)
             matched = pending_before_retry - sum(x["state"] == "pending" and not x["seed"] for x in k.tickets(a))
@@ -799,7 +798,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.14" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.15" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
@@ -924,14 +923,17 @@ try:
             current = next((row for row in ticket_rows if row["id"] == S.get("tid")), None)
             if current is None and role in ("user", "staff"):
                 current = next((row for row in ticket_rows if not row["seed"] and row["state"] not in ("done", "cancelled")), None)
+            clock_marks = ()
             if current and page in ("我的工单", "服务工作台", "工单调度", "用户首页"):
                 clock = k.ticket_clock(a, current["id"])
+                clock_marks = (waited(clock["applied"]), waited(clock["state"]))
                 st.caption(
-                    f"实时工单 #{current['id']} · {states[current['state']]} ｜ 自申请起等待 {waited(clock['applied'])} ｜ 当前状态已停留 {waited(clock['state'])}"
+                    f"实时工单 #{current['id']} · {states[current['state']]} ｜ 自申请起等待 {clock_marks[0]} ｜ 当前状态已停留 {clock_marks[1]}"
                 )
             snap = (
                 tuple((row["id"], row["seen"], row["body"]) for row in fresh),
                 tuple((row["id"], row["state"], row["w"], row["seed"]) for row in ticket_rows),
+                clock_marks,
             )
             previous = S.get("_live_snap")
             S._live_snap = snap

@@ -836,6 +836,30 @@ def extra(a, w, cats2):
         _release_ineligible(d, a, w)
 
 
+def save_roster(a, w, cat, extras, on):
+    with tx() as d:
+        guard(d, a, "admin")
+        check(cat in cats and on in (0, 1))
+        for item in extras:
+            check(item in cats)
+        previous = d.execute("select online from staff where name=?", (w,)).fetchone()
+        check(previous)
+        check(
+            d.execute(
+                "update staff set cat=?,online=? where name=?", (cat, on, w)
+            ).rowcount
+        )
+        d.execute("delete from skills where w=?", (w,))
+        d.execute("insert into skills values(?,?)", (w, cat))
+        for item in extras:
+            if item != cat:
+                d.execute("insert or ignore into skills values(?,?)", (w, item))
+        if previous[0] and not on:
+            _release_offline(d, a, w)
+        else:
+            _release_ineligible(d, a, w)
+
+
 def retry(a):
     with tx() as d:
         guard(d, a, "admin", "ops")
@@ -1174,7 +1198,12 @@ def stats(a, days=30):
             (now - days * 86400, now),
         ).fetchone()[0]
         k, f, w, s, z, p = d.execute(
-            """select count(*),sum(state='done'),avg((accepted-ts)/60),avg(score),count(score),count(accepted)
+            """select count(*),sum(state='done'),
+                      avg((accepted-coalesce((
+                          select max(e.ts) from events e
+                          where e.t=tickets.id and e.action in ('派单','转派') and e.ts<=tickets.accepted
+                      ), ts))/60),
+                      avg(score),count(score),count(accepted)
                from tickets left join ratings on t=id
                where seed=0 and ts between ? and ?""",
             (now - days * 86400, now),
@@ -1205,9 +1234,7 @@ def stats(a, days=30):
             "转人工率": h / m if m else None,
             "工单": k,
             "种子工单": seed_n or 0,
-            "业务工单": live_n or 0,
             "完成率": live_done / live_n if live_n else None,
-            "业务完成率": live_done / live_n if live_n else None,
             "平均等待(分)": w,
             "待分配等待(分)": pending_wait,
             "已接样本": p,

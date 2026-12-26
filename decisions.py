@@ -26,7 +26,7 @@ def cohort(a, start, end, cat="", worker=""):
         args = (start, end, cat, cat, worker, worker)
         where = """ from tickets t left join ratings on ratings.t=t.id where date(ts,'unixepoch') between ? and ? and (?='' or cat=?) and (?='' or coalesce(w,'待分配')=?)"""
         frame = pd.read_sql_query(
-            """select id 编号,date(ts,'unixepoch') 日期,cat 类别,w 人员,state 状态,round((accepted-ts)/60,3) 等待分钟,score 评分,seed 种子"""
+            """select id 编号,date(ts,'unixepoch') 日期,cat 类别,w 人员,state 状态,round((accepted-coalesce((select max(e.ts) from events e where e.t=t.id and e.action in ('派单','转派') and e.ts<=t.accepted), ts))/60,3) 等待分钟,score 评分,seed 种子"""
             + where,
             d,
             params=args,

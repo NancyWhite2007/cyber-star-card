@@ -66,7 +66,7 @@ def filter_view(a):
             f"业务完成 {(live.状态=='done').sum()}/{len(live)}　种子工单 {seed_n}　评分 {live.评分.count()} 份　均分 "
             + (str(round(live.评分.mean(), 2)) if live.评分.count() else "暂无数据")
         )
-        st.caption("完成数、评分份数、均分、柱状图和筛选内在办只统计业务工单。种子工单单独列出，并保留在下方明细。")
+        st.caption("完成数、评分份数、均分、柱状图和筛选内在办只统计业务工单。等待分钟取本次接单减最近一次派单或转派。种子工单单独列出，并保留在下方明细。")
         labels=dict(pending="待分配",assigned="待接单",accepted="已接单",processing="处理中",done="已完成",cancelled="已取消")
         if len(live):
             plot=live.assign(状态=live.状态.map(labels)).groupby(["日期","状态"]).size().reset_index(name="工单数")

@@ -1,8 +1,11 @@
 """V3 journey acceptance: service permissions and end-to-end UI."""
 import unittest
 import sqlite3
+import time
+import datetime as dt
 import cloud_config as cloud
 import core as k
+import decisions as f
 from streamlit.testing.v1 import AppTest
 
 class Journey(unittest.TestCase):
@@ -75,13 +78,13 @@ class Journey(unittest.TestCase):
             self.assertEqual(row["followup_reply"],"先完成最小任务")
             stats = k.stats("ops")[0]
             self.assertEqual(stats["种子工单"],10)
-            self.assertEqual(stats["业务工单"],1)
             self.assertEqual(stats["种子会话"],10)
             self.assertEqual(stats["会话"],1)
             self.assertEqual(stats["转人工率"],1)
             self.assertEqual(stats["完成率"],1)
             self.assertEqual(stats["工单"],1)
-            self.assertEqual(stats["业务工单"],1)
+            self.assertNotIn("业务工单", stats)
+            self.assertNotIn("业务完成率", stats)
             restored = k.resume("luna")
             self.assertIsNone(restored["tid"])
             self.assertEqual(restored["cid"], room)
@@ -318,6 +321,55 @@ class Journey(unittest.TestCase):
         self.assertFalse(any(x.label=="接单" for x in a.button))
         self.assertTrue(any(x.label=="种子工单" for x in a.selectbox))
         self.assertFalse(any(x.label=="定位工单" for x in a.selectbox))
+
+    def test_rematch_wait_starts_from_latest_assign(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            ticket=k.apply("luna",k.room("luna"),"学业","希望制定一份复习计划",True)
+            worker=next(item for item in k.tickets("luna") if item["id"]==ticket)["w"]
+            other=next(name for name in "ABC" if name!=worker)
+            k.change(worker,ticket,"accept")
+            with k.tx() as d:
+                d.execute("update tickets set ts=? where id=?", (time.time()-3600, ticket))
+            k.dispatch("ops",ticket,other)
+            assigned=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertIsNone(assigned["accepted"])
+            k.change(other,ticket,"accept")
+            accepted=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            wait=(accepted["accepted"]-accepted["ts"])/60
+            self.assertGreater(wait, 50)
+            stats=k.stats("ops")[0]
+            self.assertEqual(stats["已接样本"],1)
+            self.assertLess(stats["平均等待(分)"], 2)
+            frame,_=f.cohort("ops", dt.date(2020,1,1), dt.date.today())
+            row=next(item for item in frame.itertuples() if item.编号==ticket)
+            self.assertLess(row.等待分钟, 2)
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_save_roster_writes_skills_together(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            ticket=k.apply("luna",k.room("luna"),"自我认知","希望安排一段休息时间",True)
+            self.assertEqual(next(item for item in k.tickets("luna") if item["id"]==ticket)["w"],"C")
+            k.save_roster("admin","C","学业",["情感探索"],1)
+            row=next(item for item in k.roster("ops") if item["name"]=="C")
+            self.assertEqual(row["cat"],"学业")
+            self.assertEqual(set(row["skills"].split(",")), {"学业","情感探索"})
+            dropped=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(dropped["state"],"pending")
+            k.save_roster("admin","D","学业",["家庭"],1)
+            family=next(item for item in k.roster("ops") if item["name"]=="D")
+            self.assertEqual(family["online"],1)
+            self.assertIn("家庭", family["skills"].split(","))
+        finally:
+            cloud.session.reset(token)
+            db.close()
 
     def test_retry_and_deleted_report_metrics(self):
         db=sqlite3.connect(":memory:")
