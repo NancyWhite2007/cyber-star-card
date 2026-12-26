@@ -32,7 +32,7 @@ def cohort(a, start, end, cat="", worker=""):
             params=args,
         )
         ratio = d.execute(
-            """select count(distinct case when t.id is not null then rooms.id end),count(distinct rooms.id) from rooms left join tickets t on rooms.id=t.c and (?='' or cat=?) and (?='' or coalesce(w,'待分配')=?) where date(rooms.ts,'unixepoch') between ? and ?""",
+            """select count(distinct case when t.id is not null then rooms.id end),count(distinct rooms.id) from rooms left join tickets t on rooms.id=t.c and t.seed=0 and (?='' or cat=?) and (?='' or coalesce(w,'待分配')=?) where date(rooms.ts,'unixepoch') between ? and ? and not exists (select 1 from tickets s where s.c=rooms.id and s.seed=1)""",
             args[2:] + args[:2],
         ).fetchone()
         return frame, tuple(ratio)

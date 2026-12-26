@@ -56,7 +56,7 @@ def filter_view(a):
         a, start, end, "" if cat == "全部" else cat, "" if who == "全部" else who
     )
     st.caption(
-        "工单按申请日与当前负责人筛选。转人工按同期创建会话去重，分子为有匹配工单的会话，分母为全部同期会话。"
+        "工单按申请日与当前负责人筛选。转人工按同期业务会话去重，种子会话不计入分子和分母。"
     )
     st.metric("转人工会话占比",f"{n/m:.1%}" if m else "暂无数据",help=f"匹配会话 {n} / 同期会话 {m}")
     if len(df):

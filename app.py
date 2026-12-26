@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.9" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.10" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -505,13 +505,20 @@ def orders():
         if seed_open:
             st.caption(f"另有 {seed_open} 张种子工单未完成，不计入上面的业务待接单。")
     if rows:
-        ordered = sorted(rows, key=lambda x:(x["state"] not in active_states,x["ts"] if x["state"] in active_states else -x["ts"],x["id"]))
+        seed_rows = [x for x in rows if x["seed"]]
+        live_only = [x for x in rows if not x["seed"]]
+        locator = live_only if role == "staff" and live_only else rows
+        if role == "staff" and seed_rows and live_only:
+            st.caption(f"种子工单单独列出：{len(seed_rows)} 张，不进入上面的业务定位列表。")
+        ordered = sorted(locator, key=lambda x:(x["state"] not in active_states,x["ts"] if x["state"] in active_states else -x["ts"],x["id"]))
         items = {x["id"]:x for x in ordered}
         selected = S.get("tid")
+        if selected not in items:
+            selected = None
         idx = list(items).index(selected) if selected in items else 0
         chosen = st.selectbox("定位工单",list(items),index=idx,key=f"ticket_choice_{selected}",
             format_func=lambda i:f"#{i} · {items[i]['cat']} · {states[items[i]['state']]} · {k.display_name(items[i]['w']) or '未分配'}")
-        if chosen != selected:
+        if chosen != S.get("tid") and not (role == "staff" and S.get("seed_ticket_choice")):
             if role=="user":
                 room = next(r for r in k.rooms(a) if r["id"]==items[chosen]["c"])
                 if S.get("cid") != room["id"]:
@@ -519,6 +526,17 @@ def orders():
                     S.update(cid=room["id"],journey_report=room["r"])
             S.tid=chosen
             st.rerun()
+        if role == "staff" and seed_rows and live_only:
+            seed_items = {x["id"]: x for x in seed_rows}
+            seed_choice = st.selectbox(
+                "种子工单",
+                [None] + list(seed_items),
+                format_func=lambda i: "不查看种子工单" if i is None else f"#{i} · {seed_items[i]['cat']} · {states[seed_items[i]['state']]} · 种子",
+                key="seed_ticket_choice",
+            )
+            if seed_choice:
+                chosen = seed_choice
+                items = {**items, **seed_items}
         rows=[items[chosen]]
     for x in rows:
         i = x["id"]
@@ -640,7 +658,7 @@ def dashboard():
     days = st.radio("滚动窗口（天）", [7, 30, 90], horizontal=True)
     st.button("刷新数据")
     st.caption(
-        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告，转人工率按有单会话，完成率按全部申请（含取消）。等待取首次接单减申请，满意度按有效评分。干净会话会预置 10 张学业种子单，完成率会被这些未完成样本拉低；请同时看业务完成率和种子工单数，不要把演示口径写成真实绩效。"
+        "按各对象创建时间入组，统计截至当前的结果。进入率按去重报告。会话、转人工率、AI 摘要授权率和完成率只统计业务对象；种子会话和种子工单单独列出。等待取首次接单减申请，满意度按有效评分。不要把演示口径写成真实绩效。"
     )
     gap_rows = k.gaps(a)
     if gap_rows:
@@ -729,7 +747,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.9" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.10" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
@@ -744,6 +762,7 @@ try:
                     name = k.resolve_demo_name(name)
                     S.role = k.login(name, pw)
                     S.a = name
+                    S.update({key: value for key, value in k.resume(name).items() if value is not None})
                     st.rerun()
             st.caption("演示账号：Nancy · Service Staff-A 至 E · Operations · System Administrator")
             if collab:
@@ -844,12 +863,29 @@ try:
     page_header(page)
     if collab:
         @st.fragment(run_every=8)
-        def live_notices():
+        def live_collab():
             fresh = k.notices(a)
             pending = [row for row in fresh if not row["seen"]]
             if pending:
                 st.info("未读通知：" + pending[0]["body"])
-        live_notices()
+            ticket_rows = k.tickets(a)
+            current = next((row for row in ticket_rows if row["id"] == S.get("tid")), None)
+            if current is None and role in ("user", "staff"):
+                current = next((row for row in ticket_rows if not row["seed"] and row["state"] not in ("done", "cancelled")), None)
+            if current and page in ("我的工单", "服务工作台", "工单调度", "用户首页"):
+                clock = k.ticket_clock(a, current["id"])
+                st.caption(
+                    f"实时工单 #{current['id']} · {states[current['state']]} ｜ 自申请起等待 {waited(clock['applied'])} ｜ 当前状态已停留 {waited(clock['state'])}"
+                )
+            snap = (
+                tuple((row["id"], row["seen"], row["body"]) for row in fresh),
+                tuple((row["id"], row["state"], row["w"], row["seed"]) for row in ticket_rows),
+            )
+            previous = S.get("_live_snap")
+            S._live_snap = snap
+            if previous is not None and previous != snap:
+                st.rerun()
+        live_collab()
     nav[page]()
 except ValueError as e:
     st.warning(str(e))

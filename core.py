@@ -325,7 +325,64 @@ def _owner(d, ticket):
     return row[0] if row else None
 
 
+def _settle(d, ticket, kinds=None, users=None):
+    sql = "update notices set seen=1 where t=? and seen=0"
+    args = [ticket]
+    if kinds:
+        sql += " and kind in (" + ",".join("?" * len(kinds)) + ")"
+        args.extend(kinds)
+    if users:
+        sql += " and u in (" + ",".join("?" * len(users)) + ")"
+        args.extend(users)
+    d.execute(sql, args)
+
+
+def _notice_stale(kind, ticket, user):
+    if not ticket:
+        return False
+    state, worker, followup, reply, rated = (
+        ticket["state"],
+        ticket["w"],
+        ticket["followup"],
+        ticket["followup_reply"],
+        ticket["score"] is not None,
+    )
+    if kind == "assigned":
+        return state != "assigned" or worker != user
+    if kind == "matched":
+        return state != "assigned"
+    if kind == "accepted":
+        return state != "accepted"
+    if kind == "replied":
+        return bool(followup) or state in ("done", "cancelled")
+    if kind == "followup":
+        return bool(reply) or state in ("done", "cancelled")
+    if kind == "answered":
+        return state in ("done", "cancelled")
+    if kind == "done":
+        return rated or state == "cancelled"
+    if kind in ("pending", "queued"):
+        return state != "pending"
+    if kind in ("cancelled", "released", "reassigned"):
+        return state in ("done", "cancelled") or (kind == "reassigned" and worker == user)
+    return False
+
+
+def sync_notices(a):
+    with tx() as d:
+        guard(d, a, "user", "staff", "ops", "admin")
+        rows = d.execute(
+            "select n.id,n.kind,n.t,t.state,t.w,t.followup,t.followup_reply,r.score from notices n left join tickets t on t.id=n.t left join ratings r on r.t=t.id where n.u=? and n.seen=0",
+            (a,),
+        ).fetchall()
+        for row in rows:
+            ticket = None if row["t"] is None else row
+            if _notice_stale(row["kind"], ticket, a):
+                d.execute("update notices set seen=1 where id=?", (row["id"],))
+
+
 def notices(a):
+    sync_notices(a)
     with tx() as d:
         guard(d, a, "user", "staff", "ops", "admin")
         return d.execute(
@@ -338,6 +395,43 @@ def read_notices(a):
     with tx() as d:
         guard(d, a, "user", "staff", "ops", "admin")
         d.execute("update notices set seen=1 where u=? and seen=0", (a,))
+
+
+def resume(a):
+    with tx() as d:
+        role = guard(d, a, "user", "staff", "ops", "admin")
+    found = {"journey_report": None, "cid": None, "tid": None}
+    tickets_ = tickets(a)
+    live = [
+        row
+        for row in tickets_
+        if not row["seed"] and row["state"] not in ("done", "cancelled")
+    ]
+    if role == "staff":
+        pick = live[0] if live else next((row for row in tickets_ if row["state"] not in ("done", "cancelled")), None)
+        if pick:
+            found["tid"] = pick["id"]
+        return found
+    if role != "user":
+        if live:
+            found["tid"] = live[0]["id"]
+        return found
+    rooms_ = rooms(a)
+    reports_ = reports(a)
+    if live:
+        ticket = live[0]
+        room = next(row for row in rooms_ if row["id"] == ticket["c"])
+        found.update(tid=ticket["id"], cid=room["id"], journey_report=room["r"])
+        return found
+    open_room = next((row for row in rooms_ if not row["closed"]), None)
+    if open_room:
+        found.update(cid=open_room["id"], journey_report=open_room["r"])
+        if not found["journey_report"] and reports_:
+            found["journey_report"] = reports_[0]["id"]
+        return found
+    if reports_:
+        found["journey_report"] = reports_[0]["id"]
+    return found
 
 
 def model(task, payload):
@@ -705,6 +799,7 @@ def _assign(d, a, t, w=None):
     d.execute("update staff set last=? where name=?", (time.time(), w))
     d.execute("update tickets set w=?,state='assigned',reply=null where id=?", (w, t))
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
+    _settle(d, t, ("pending", "queued", "assigned", "matched", "accepted", "replied", "followup", "answered"))
     if row["w"] and row["w"] != w:
         _notice(d, row["w"], "reassigned", t, f"工单 #{t} 已转给其他服务人员")
     _notice(d, w, "assigned", t, f"工单 #{t} 已分配给你，请接单")
@@ -886,6 +981,7 @@ def change(a, t, action, value=None, note=None):
                     "insert into ratings(t,score,note) values(?,?,?)",
                     (t, value, text or None),
                 )
+                _settle(d, t, ("done",), (x["u"],))
                 _notice(d, x["w"], "rated", t, f"工单 #{t} 用户已评价")
             elif action == "followup":
                 text = (value or "").strip()
@@ -897,6 +993,7 @@ def change(a, t, action, value=None, note=None):
                     and len(text) <= 300
                 )
                 d.execute("update tickets set followup=? where id=?", (text, t))
+                _settle(d, t, ("replied", "accepted"), (x["u"],))
                 _notice(d, x["w"], "followup", t, f"工单 #{t} 用户已追问，请补充回复")
             else:
                 check(
@@ -908,6 +1005,7 @@ def change(a, t, action, value=None, note=None):
                     "update tickets set state=case when state='done' then state else 'cancelled' end,summary=null,reply=null,followup=null,followup_reply=null,revoked=? where id=?",
                     (time.time(), t),
                 )
+                _settle(d, t, ("assigned", "matched", "accepted", "replied", "followup", "answered", "pending", "queued"))
                 _notice(d, x["w"], "cancelled", t, f"工单 #{t} 用户已取消或撤回授权")
         elif action == "accept":
             check(state == "assigned")
@@ -915,12 +1013,15 @@ def change(a, t, action, value=None, note=None):
                 "update tickets set state='accepted',accepted=coalesce(accepted,?) where id=?",
                 (time.time(), t),
             )
+            _settle(d, t, ("assigned",), (a,))
+            _settle(d, t, ("matched",), (x["u"],))
             _notice(d, x["u"], "accepted", t, f"工单 #{t} 服务人员已接单")
         elif action == "process":
             check(state == "accepted" and value and value.strip())
             d.execute(
                 "update tickets set state='processing',reply=? where id=?", (value, t)
             )
+            _settle(d, t, ("accepted",), (x["u"],))
             _notice(d, x["u"], "replied", t, f"工单 #{t} 服务人员已提交反馈")
         elif action == "answer":
             text = (value or "").strip()
@@ -932,6 +1033,8 @@ def change(a, t, action, value=None, note=None):
                 and len(text) <= 500
             )
             d.execute("update tickets set followup_reply=? where id=?", (text, t))
+            _settle(d, t, ("followup",), (a,))
+            _settle(d, t, ("replied",), (x["u"],))
             _notice(d, x["u"], "answered", t, f"工单 #{t} 服务人员已补充回复")
         else:
             check(action == "finish" and state == "processing")
@@ -940,6 +1043,7 @@ def change(a, t, action, value=None, note=None):
             d.execute(
                 "update tickets set state='done',done=? where id=?", (time.time(), t)
             )
+            _settle(d, t, ("replied", "answered", "followup", "accepted"), (x["u"], a))
             _notice(d, x["u"], "done", t, f"工单 #{t} 服务已完成，可以评价")
         _log(d, t, a, action, x["w"], x["w"])
 
@@ -958,9 +1062,19 @@ def stats(a, days=30):
             "select count(*),sum(entered) from reports where deleted=0 and ts between ? and ?",
             (now - days * 86400, now),
         ).fetchone()
-        m, h = query(
-            "select count(*),count(tickets.id) from (select id,ts from rooms) r left join (select c,min(id) id from tickets group by c) tickets on tickets.c=r.id"
+        m, h = d.execute(
+            """select count(*), count(tickets.id) from rooms r
+               left join (select c, min(id) id from tickets where seed=0 group by c) tickets on tickets.c=r.id
+               where r.ts between ? and ?
+               and not exists (select 1 from tickets s where s.c=r.id and s.seed=1)""",
+            (now - days * 86400, now),
         ).fetchone()
+        seed_rooms = d.execute(
+            """select count(*) from rooms r
+               where r.ts between ? and ?
+               and exists (select 1 from tickets s where s.c=r.id and s.seed=1)""",
+            (now - days * 86400, now),
+        ).fetchone()[0]
         k, f, w, s, z, p = query(
             "select count(*),sum(state='done'),avg((accepted-ts)/60),avg(score),count(score),count(accepted) from tickets left join ratings on t=id"
         ).fetchone()
@@ -969,12 +1083,14 @@ def stats(a, days=30):
             (now - days * 86400, now),
         ).fetchone()[0]
         granted = d.execute(
-            "select count(*) from rooms where ts between ? and ? and summary is not null",
+            """select count(*) from rooms r
+               where r.ts between ? and ? and r.summary is not null
+               and not exists (select 1 from tickets s where s.c=r.id and s.seed=1)""",
             (now - days * 86400, now),
         ).fetchone()[0]
         seed_n, live_n, live_done, pending_wait = d.execute(
             """select sum(seed=1), sum(seed=0), sum(seed=0 and state='done'),
-                      avg(case when state='pending' then (?-ts)/60 end)
+                      avg(case when seed=0 and state='pending' then (?-ts)/60 end)
                from tickets where ts between ? and ?""",
             (now, now - days * 86400, now),
         ).fetchone()
@@ -983,12 +1099,13 @@ def stats(a, days=30):
             "保存率": saved / n if n else None,
             "进入树洞率": e / n if n else None,
             "会话": m,
+            "种子会话": seed_rooms or 0,
             "AI 摘要授权率": granted / m if m else None,
             "转人工率": h / m if m else None,
             "工单": k,
             "种子工单": seed_n or 0,
             "业务工单": live_n or 0,
-            "完成率": f / k if k else None,
+            "完成率": live_done / live_n if live_n else None,
             "业务完成率": live_done / live_n if live_n else None,
             "平均等待(分)": w,
             "待分配等待(分)": pending_wait,
