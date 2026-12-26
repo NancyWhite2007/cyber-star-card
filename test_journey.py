@@ -36,6 +36,10 @@ class Journey(unittest.TestCase):
             k.retry("ops")
             self.assertEqual(k.tickets("luna")[0]["w"],"D")
             self.assertEqual(k.tickets("luna")[0]["id"],family)
+            assigned = next(x for x in k.backlog("ops") if x["state"]=="assigned" and x["seed"]==0)
+            seed = next(x for x in k.backlog("ops") if x["state"]=="assigned" and x["seed"]==1)
+            self.assertEqual(assigned["n"],1)
+            self.assertEqual(seed["n"],10)
         finally:
             cloud.session.reset(token)
             db.close()
@@ -64,6 +68,93 @@ class Journey(unittest.TestCase):
             self.assertEqual(row["followup_reply"],"先完成最小任务")
             self.assertEqual(k.stats("ops")[0]["种子工单"],10)
             self.assertEqual(k.stats("ops")[0]["业务工单"],1)
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_default_skill_coverage(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            skills={row["name"]:set(row["skills"].split(",")) for row in k.roster("ops")}
+            self.assertEqual(skills["A"],{"学业","每日灵感"})
+            self.assertEqual(skills["B"],{"学业"})
+            self.assertEqual(skills["C"],{"学业","自我认知","情感探索"})
+            self.assertEqual(skills["D"],{"学业"})
+            self.assertEqual(skills["E"],{"职业","人际关系"})
+            expected={"学业":"B","职业":"E","人际关系":"E","自我认知":"C","情感探索":"C","每日灵感":"A"}
+            for cat, worker in expected.items():
+                ticket=k.apply("luna",k.room("luna"),cat,"示例",True)
+                row=next(item for item in k.tickets("luna") if item["id"]==ticket)
+                self.assertEqual(row["w"],worker)
+                self.assertEqual(row["state"],"assigned")
+                k.change("luna",ticket,"cancel")
+            family=k.apply("luna",k.room("luna"),"家庭","示例",True)
+            pending=next(item for item in k.tickets("luna") if item["id"]==family)
+            self.assertEqual(pending["state"],"pending")
+            self.assertIsNone(pending["w"])
+            k.configure("admin","A","学业",1)
+            k.init()
+            refreshed={row["name"]:set(row["skills"].split(",")) for row in k.roster("ops")}
+            self.assertEqual(refreshed["A"],{"学业"})
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_offline_release_and_state_clock(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            ticket=k.apply("luna",k.room("luna"),"学业","复习计划",True)
+            self.assertEqual(k.tickets("luna")[0]["w"],"B")
+            applied=k.ticket_clock("luna",ticket)
+            k.change("B",ticket,"accept")
+            accepted=k.ticket_clock("luna",ticket)
+            self.assertGreaterEqual(accepted["state"], applied["applied"])
+            self.assertEqual(accepted["applied"], applied["applied"])
+            k.configure("admin","B","学业",0)
+            row=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(row["state"],"pending")
+            self.assertIsNone(row["w"])
+            self.assertEqual(k.timeline("luna",ticket)[-1]["action"],"退回待分配")
+            pending=next(x for x in k.backlog("ops") if x["state"]=="pending" and x["seed"]==0)
+            self.assertEqual(pending["n"],1)
+            business=next((x for x in k.backlog("ops") if x["state"]=="assigned" and x["seed"]==0),{"n":0})
+            seed=next(x for x in k.backlog("ops") if x["state"]=="assigned" and x["seed"]==1)
+            self.assertEqual(business["n"],0)
+            self.assertEqual(seed["n"],8)
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_retry_and_deleted_report_metrics(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            family=k.apply("luna",k.room("luna"),"家庭","示例",True)
+            k.retry("ops")
+            k.retry("admin")
+            pending=[row for row in k.timeline("ops",family) if row["action"]=="待分配"]
+            self.assertEqual(len(pending),1)
+            self.assertEqual(pending[0]["reason"],"无在线同类人员")
+            report=k.draw("luna","学业","计划")
+            body=k.generate("luna",report)
+            k.save("luna",report["id"],body)
+            k.room("luna",report["id"],"合成摘要")
+            before=k.stats("ops")[0]
+            topics_before=dict(k.stats("ops")[1])
+            self.assertIn("AI 摘要授权率", before)
+            self.assertNotIn("授权率", before)
+            self.assertGreaterEqual(before["报告"],1)
+            k.delete("luna",report["id"])
+            after, topics_after, _=k.stats("ops")
+            self.assertEqual(after["报告"], before["报告"]-1)
+            self.assertEqual(dict(topics_after).get("学业",0), topics_before.get("学业",0)-1)
+            self.assertLessEqual(after["保存率"] or 0, 1)
+            self.assertLessEqual(after["进入树洞率"] or 0, 1)
         finally:
             cloud.session.reset(token)
             db.close()

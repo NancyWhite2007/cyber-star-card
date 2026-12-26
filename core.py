@@ -44,12 +44,21 @@ def digest(p, s):
     return hashlib.scrypt(p.encode(), salt=s, n=16384, r=8, p=1)
 
 
+def _memory():
+    state = cloud.session.get()
+    return state[0] if state and state[0] is not None else None
+
+
 @contextmanager
 def tx():
-    state=cloud.session.get()
-    d = state[0] if state else sqlite3.connect(DB,timeout=10)
+    shared = _memory()
+    d = shared if shared is not None else sqlite3.connect(DB, timeout=10)
     d.row_factory = sqlite3.Row
+    owned = shared is None
     try:
+        if owned:
+            d.execute("pragma busy_timeout=10000")
+            d.execute("pragma journal_mode=wal")
         d.execute("pragma foreign_keys=on")
         d.execute("begin immediate")
         yield d
@@ -58,14 +67,16 @@ def tx():
         d.rollback()
         raise
     finally:
-        if not state:d.close()
+        if owned:
+            d.close()
 
 
 def init(seed=True):
-    if not cloud.session.get():upgrade.backup(DB)
+    if _memory() is None:
+        upgrade.backup(DB)
     with tx() as d:
         v = d.execute("pragma user_version").fetchone()[0]
-        check(v <= 4)
+        check(v <= 6)
         if not v:
             for schema in [
                 "accounts(name text primary key,role text,salt blob,pw blob)",
@@ -112,6 +123,10 @@ def init(seed=True):
             upgrade.migrate(d)
         if v < 4:
             migrate_service(d)
+        if v < 5:
+            migrate_coverage(d)
+        if v < 6:
+            migrate_notices(d)
         d.execute("create table if not exists mood_log(u text references accounts, day text, mood text, primary key(u,day))")
         d.execute("create table if not exists action_log(r text primary key references reports, u text references accounts, action text, created real, review text, reviewed real)")
 
@@ -134,6 +149,13 @@ TOPIC_SUMMARIES = {
     "每日灵感": "希望确定今天的一个小行动",
     "家庭": "希望梳理家庭沟通",
 }
+# Extra skills keep primary categories and academic load ranking unchanged.
+# Family stays uncovered until an administrator brings D online with that skill.
+DEMO_EXTRA_SKILLS = {
+    "A": ("每日灵感",),
+    "C": ("自我认知", "情感探索"),
+    "E": ("人际关系",),
+}
 
 
 def migrate_service(d):
@@ -147,6 +169,30 @@ def migrate_service(d):
         d.execute("alter table ratings add column note text")
     d.execute("update tickets set seed=1 where summary='合成排班样本'")
     d.execute("pragma user_version=4")
+
+
+def migrate_coverage(d):
+    for name, extras in DEMO_EXTRA_SKILLS.items():
+        if d.execute("select 1 from staff where name=?", (name,)).fetchone():
+            for cat in extras:
+                d.execute("insert or ignore into skills(w,cat) values(?,?)", (name, cat))
+    d.execute("pragma user_version=5")
+
+
+def migrate_notices(d):
+    d.execute(
+        """create table if not exists notices(
+            id integer primary key,
+            u text not null references accounts,
+            ts real not null,
+            kind text not null,
+            t integer,
+            body text not null,
+            seen integer default 0
+        )"""
+    )
+    d.execute("create index if not exists notice_user on notices(u,seen,id)")
+    d.execute("pragma user_version=6")
 
 
 def infer_topic(text):
@@ -248,6 +294,50 @@ online = False
 
 def is_online():
     return cloud.active() if cloud.session.get() else online
+
+
+def _notice(d, user, kind, ticket, body):
+    if not user:
+        return
+    if d.execute(
+        "select 1 from notices where u=? and kind=? and t=? and seen=0",
+        (user, kind, ticket),
+    ).fetchone():
+        return
+    d.execute(
+        "insert into notices(u,ts,kind,t,body,seen) values(?,?,?,?,?,0)",
+        (user, time.time(), kind, ticket, body),
+    )
+
+
+def _managers(d):
+    return [
+        row[0]
+        for row in d.execute("select name from accounts where role in ('ops','admin')")
+    ]
+
+
+def _owner(d, ticket):
+    row = d.execute(
+        "select r.u from tickets t join rooms r on r.id=t.c where t.id=?",
+        (ticket,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def notices(a):
+    with tx() as d:
+        guard(d, a, "user", "staff", "ops", "admin")
+        return d.execute(
+            "select id,ts,kind,t,body,seen from notices where u=? order by id desc limit 30",
+            (a,),
+        ).fetchall()
+
+
+def read_notices(a):
+    with tx() as d:
+        guard(d, a, "user", "staff", "ops", "admin")
+        d.execute("update notices set seen=1 where u=? and seen=0", (a,))
 
 
 def model(task, payload):
@@ -513,10 +603,31 @@ def roster(a):
         return d.execute(loadsql).fetchall()
 
 
+def _release_offline(d, actor, worker):
+    rows = d.execute(
+        "select id,w from tickets where w=? and state not in ('done','cancelled')",
+        (worker,),
+    ).fetchall()
+    for row in rows:
+        d.execute(
+            "update tickets set w=null,state='pending',reply=null,followup=null,followup_reply=null where id=?",
+            (row["id"],),
+        )
+        _log(d, row["id"], actor, "退回待分配", worker, None, "负责人已离线")
+        _notice(d, worker, "released", row["id"], f"工单 #{row['id']} 因你离线已退回待分配")
+        owner = _owner(d, row["id"])
+        _notice(d, owner, "queued", row["id"], f"工单 #{row['id']} 负责人员已离线，正在重新排队")
+        for manager in _managers(d):
+            _notice(d, manager, "pending", row["id"], f"工单 #{row['id']} 待分配，负责人员已离线")
+    return len(rows)
+
+
 def configure(a, w, cat, on):
     with tx() as d:
         guard(d, a, "admin")
         check(cat in cats and on in (0, 1))
+        previous = d.execute("select online from staff where name=?", (w,)).fetchone()
+        check(previous)
         check(
             d.execute(
                 "update staff set cat=?,online=? where name=?", (cat, on, w)
@@ -524,6 +635,8 @@ def configure(a, w, cat, on):
         )
         d.execute("delete from skills where w=?", (w,))
         d.execute("insert into skills values(?,?)", (w, cat))
+        if previous[0] and not on:
+            _release_offline(d, a, w)
 
 
 def extra(a, w, cats2):
@@ -576,13 +689,32 @@ def _assign(d, a, t, w=None):
     if not w:
         check(not row["w"])
         if not options:
-            _log(d, t, a, "待分配", None, None, "无在线同类人员")
+            last = d.execute(
+                "select action,reason from events where t=? order by id desc limit 1",
+                (t,),
+            ).fetchone()
+            if not last or last["action"] != "待分配" or last["reason"] != "无在线同类人员":
+                _log(d, t, a, "待分配", None, None, "无在线同类人员")
+                owner = _owner(d, t)
+                _notice(d, owner, "queued", t, f"工单 #{t} 已进入待分配队列")
+                for manager in _managers(d):
+                    _notice(d, manager, "pending", t, f"工单 #{t} 待分配，暂无在线同类人员")
             return
         w = options[0]
     check(w in options)
     d.execute("update staff set last=? where name=?", (time.time(), w))
     d.execute("update tickets set w=?,state='assigned',reply=null where id=?", (w, t))
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
+    if row["w"] and row["w"] != w:
+        _notice(d, row["w"], "reassigned", t, f"工单 #{t} 已转给其他服务人员")
+    _notice(d, w, "assigned", t, f"工单 #{t} 已分配给你，请接单")
+    _notice(
+        d,
+        _owner(d, t),
+        "matched",
+        t,
+        f"工单 #{t} 已匹配 {display_name(w)}",
+    )
 
 
 def dispatch(a, t, w=None):
@@ -619,7 +751,7 @@ def apply(a, c, cat, s, consent=False):
 def tickets(a):
     with tx() as d:
         role = guard(d, a, "admin", "ops", "user", "staff")
-        fields = "t.id,t.c,t.cat,t.w,t.state,t.ts,t.accepted,t.done,t.seed,score,ratings.note"
+        fields = "t.id,t.c,t.cat,t.w,t.state,t.ts,t.accepted,t.done,t.seed,score,ratings.note,staff.online owner_online"
         where = ""
         if role in ["user", "staff"]:
             fields += ",t.summary,t.reply,t.revoked,t.followup,t.followup_reply"
@@ -629,7 +761,7 @@ def tickets(a):
         return d.execute(
             "select "
             + fields
-            + " from tickets t join rooms r on r.id=t.c left join ratings on ratings.t=t.id"
+            + " from tickets t join rooms r on r.id=t.c left join ratings on ratings.t=t.id left join staff on staff.name=t.w"
             + where
             + " order by t.id desc",
             (a,) if where else (),
@@ -651,13 +783,53 @@ def timeline(a, t):
         return d.execute(f"select {fields} from events where t=? order by ts,id", (t,)).fetchall()
 
 
+def _state_ts(d, ticket):
+    state = ticket["state"]
+    if state == "accepted" and ticket["accepted"]:
+        return ticket["accepted"]
+    if state == "done" and ticket["done"]:
+        return ticket["done"]
+    actions = {
+        "pending": ("申请", "待分配", "退回待分配"),
+        "assigned": ("派单", "转派"),
+        "processing": ("process",),
+        "cancelled": ("cancel", "revoke"),
+    }.get(state)
+    if actions:
+        marks = ",".join("?" * len(actions))
+        row = d.execute(
+            f"select max(ts) from events where t=? and action in ({marks})",
+            (ticket["id"], *actions),
+        ).fetchone()
+        if row and row[0]:
+            return row[0]
+    return ticket["ts"]
+
+
+def ticket_clock(a, t):
+    with tx() as d:
+        role = guard(d, a, "user", "staff", "ops", "admin")
+        x = d.execute(
+            "select t.*,r.u from tickets t join rooms r on r.id=t.c where t.id=?", (t,)
+        ).fetchone()
+        check(
+            x
+            and (
+                role in ("ops", "admin")
+                or (role == "user" and x["u"] == a)
+                or (role == "staff" and x["w"] == a and x["revoked"] is None)
+            )
+        )
+        return {"applied": x["ts"], "state": _state_ts(d, x)}
+
+
 def backlog(a):
     with tx() as d:
         guard(d, a, "ops", "admin")
         now = time.time()
         return [dict(r) for r in d.execute(
-            """select state,count(*) n,max((?-ts)/60) oldest
-               from tickets where state in ('pending','assigned') group by state""", (now,))]
+            """select state,seed,count(*) n,max((?-ts)/60) oldest
+               from tickets where state in ('pending','assigned') group by state,seed""", (now,))]
 
 
 def gaps(a):
@@ -714,6 +886,7 @@ def change(a, t, action, value=None, note=None):
                     "insert into ratings(t,score,note) values(?,?,?)",
                     (t, value, text or None),
                 )
+                _notice(d, x["w"], "rated", t, f"工单 #{t} 用户已评价")
             elif action == "followup":
                 text = (value or "").strip()
                 check(
@@ -724,6 +897,7 @@ def change(a, t, action, value=None, note=None):
                     and len(text) <= 300
                 )
                 d.execute("update tickets set followup=? where id=?", (text, t))
+                _notice(d, x["w"], "followup", t, f"工单 #{t} 用户已追问，请补充回复")
             else:
                 check(
                     action in ("cancel", "revoke")
@@ -734,17 +908,20 @@ def change(a, t, action, value=None, note=None):
                     "update tickets set state=case when state='done' then state else 'cancelled' end,summary=null,reply=null,followup=null,followup_reply=null,revoked=? where id=?",
                     (time.time(), t),
                 )
+                _notice(d, x["w"], "cancelled", t, f"工单 #{t} 用户已取消或撤回授权")
         elif action == "accept":
             check(state == "assigned")
             d.execute(
                 "update tickets set state='accepted',accepted=coalesce(accepted,?) where id=?",
                 (time.time(), t),
             )
+            _notice(d, x["u"], "accepted", t, f"工单 #{t} 服务人员已接单")
         elif action == "process":
             check(state == "accepted" and value and value.strip())
             d.execute(
                 "update tickets set state='processing',reply=? where id=?", (value, t)
             )
+            _notice(d, x["u"], "replied", t, f"工单 #{t} 服务人员已提交反馈")
         elif action == "answer":
             text = (value or "").strip()
             check(
@@ -755,6 +932,7 @@ def change(a, t, action, value=None, note=None):
                 and len(text) <= 500
             )
             d.execute("update tickets set followup_reply=? where id=?", (text, t))
+            _notice(d, x["u"], "answered", t, f"工单 #{t} 服务人员已补充回复")
         else:
             check(action == "finish" and state == "processing")
             if x["followup"] and not x["followup_reply"]:
@@ -762,6 +940,7 @@ def change(a, t, action, value=None, note=None):
             d.execute(
                 "update tickets set state='done',done=? where id=?", (time.time(), t)
             )
+            _notice(d, x["u"], "done", t, f"工单 #{t} 服务已完成，可以评价")
         _log(d, t, a, action, x["w"], x["w"])
 
 
@@ -775,7 +954,10 @@ def stats(a, days=30):
                 sql + " where ts between ? and ?", (now - days * 86400, now)
             )
 
-        n, e = query("select count(*),sum(entered) from reports").fetchone()
+        n, e = d.execute(
+            "select count(*),sum(entered) from reports where deleted=0 and ts between ? and ?",
+            (now - days * 86400, now),
+        ).fetchone()
         m, h = query(
             "select count(*),count(tickets.id) from (select id,ts from rooms) r left join (select c,min(id) id from tickets group by c) tickets on tickets.c=r.id"
         ).fetchone()
@@ -801,7 +983,7 @@ def stats(a, days=30):
             "保存率": saved / n if n else None,
             "进入树洞率": e / n if n else None,
             "会话": m,
-            "授权率": granted / m if m else None,
+            "AI 摘要授权率": granted / m if m else None,
             "转人工率": h / m if m else None,
             "工单": k,
             "种子工单": seed_n or 0,
@@ -820,7 +1002,7 @@ def stats(a, days=30):
             return [
                 tuple(r)
                 for r in d.execute(
-                    f"select {key},count(*) from reports where ts between ? and ? group by 1 order by 1",
+                    f"select {key},count(*) from reports where deleted=0 and ts between ? and ? group by 1 order by 1",
                     (now - days * 86400, now),
                 )
             ]

@@ -293,3 +293,31 @@ class Test(unittest.TestCase):
             k.end(u, allowed)
             k.chat(u, allowed, "继续")
             verify(task, ["", [], "继续"])
+
+    def test_notices_and_file_persistence(self):
+        k.init()
+        t = k.apply(u, k.room(u), "学业", "摘要", True)
+        worker = k.tickets(u)[0]["w"]
+        self.assertTrue(any(n["t"] == t and "分配给你" in n["body"] for n in k.notices(worker)))
+        other = next(name for name in "ABC" if name != worker)
+        self.assertFalse(any(n["t"] == t for n in k.notices(other)))
+        self.assertFalse(any(n["t"] == t for n in k.notices("nova")))
+        k.change(worker, t, "accept")
+        self.assertTrue(any("已接单" in n["body"] for n in k.notices(u)))
+        k.read_notices(u)
+        self.assertTrue(all(n["seen"] for n in k.notices(u)))
+        pending = k.apply(u, k.room(u), "家庭", "家庭问题", True)
+        self.assertEqual(k.tickets(u)[0]["state"], "pending")
+        self.assertEqual(
+            sum(n["t"] == pending and n["kind"] == "pending" for n in k.notices("ops")),
+            1,
+        )
+        k.retry("ops")
+        self.assertEqual(
+            sum(n["t"] == pending and n["kind"] == "pending" for n in k.notices("ops")),
+            1,
+        )
+        path = k.DB
+        k.init()
+        self.assertTrue(any(row["id"] == t for row in k.tickets(u)))
+        self.assertTrue(os.path.isfile(path))

@@ -1,5 +1,5 @@
 import streamlit as st
-import sqlite3
+import sqlite3, os
 import cloud_config
 from streamlit.errors import StreamlitSecretNotFoundError
 st.set_page_config("赛博天机阁 · 赛博星牌", "✧", layout="wide")
@@ -7,9 +7,15 @@ try:
     settings=st.secrets.get("demo",{})
 except StreamlitSecretNotFoundError:
     settings={}
-if "_db" not in st.session_state:
-    st.session_state["_db"]=sqlite3.connect(":memory:",check_same_thread=False)
-private=cloud_config.configure(settings,st.session_state["_db"])
+collab = os.environ.get("STARCARD_COLLAB") == "1" or settings.get("collab") is True
+if collab:
+    import core as k
+    k.DB = os.environ.get("STARCARD_DB", "collab.sqlite")
+    private=cloud_config.configure(settings, None)
+else:
+    if "_db" not in st.session_state:
+        st.session_state["_db"]=sqlite3.connect(":memory:",check_same_thread=False)
+    private=cloud_config.configure(settings,st.session_state["_db"])
 import panels, datetime as dt, ast
 from html import escape
 from pathlib import Path
@@ -53,9 +59,10 @@ if "_intro_seen" not in st.session_state:
     if "a" not in st.session_state:
         show_intro()
 
-mode = "受限演示 · 请确认平台访问限制" if private else "公开演示 · 离线"
+mode = "本机协作 · 文件库" if collab else ("受限演示 · 请确认平台访问限制" if private else "公开演示 · 离线")
 if k.is_online(): mode += " · 内容将发送给已配置供应商"
-st.markdown(f'<div class="modebar-note"><strong>{escape(mode)}</strong><span>仅用虚构内容，不输入真实密码或个人资料。连接独立，刷新可能清空数据。仅供成人娱乐与反思，非诊疗或预测。</span></div>',unsafe_allow_html=True)
+store_note = "本机文件库可在刷新后保留工单，不同浏览器可分别登录。通知只在本应用内显示。" if collab else "连接独立，刷新可能清空数据。"
+st.markdown(f'<div class="modebar-note"><strong>{escape(mode)}</strong><span>仅用虚构内容，不输入真实密码或个人资料。{escape(store_note)}仅供成人娱乐与反思，非诊疗或预测。</span></div>',unsafe_allow_html=True)
 k.init()
 S = st.session_state
 
@@ -151,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.5" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.9" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -182,7 +189,7 @@ def home():
         st.markdown(
             "主链之外，建议按这个顺序补看四步：\n"
             "1. 保存报告后进入树洞时拒绝共享摘要，确认独立对话仍可继续。\n"
-            "2. 人工申请选择「家庭」，确认工单停在待分配，用户页写明已进入队列。\n"
+            "2. 演示家庭排队前，先确认 D 仍离线且没有家庭技能。人工申请选择「家庭」，确认工单停在待分配，用户页写明已进入队列。默认在线人员已覆盖学业、职业、人际关系、自我认知、情感探索和每日灵感；家庭仍要先补技能并上线，再重试。\n"
             "3. 管理员给 Service Staff-D 增加家庭技能并上线，系统自动重试；运营也可手动重试。\n"
             "4. 用户取消未完成申请，确认授权摘要被清除。"
         )
@@ -437,7 +444,7 @@ states = dict(
 )
 
 
-actions={"accept":"接单","process":"提交反馈","finish":"服务完成","rate":"用户评价","cancel":"取消申请","revoke":"撤回授权","followup":"用户追问","answer":"补充回复"}
+actions={"accept":"接单","process":"提交反馈","finish":"服务完成","rate":"用户评价","cancel":"取消申请","revoke":"撤回授权","followup":"用户追问","answer":"补充回复","退回待分配":"退回待分配"}
 
 
 def waited(ts):
@@ -475,21 +482,28 @@ def orders():
         st.rerun()
     rows = k.tickets(a)
     if role in ("ops", "admin"):
-        pending = sorted((x for x in rows if x["state"] == "pending"), key=lambda x: (x["ts"], x["id"]))
+        pending = sorted((x for x in rows if x["state"] == "pending" and not x["seed"]), key=lambda x: (x["ts"], x["id"]))
+        seed_pending = sum(x["state"] == "pending" and x["seed"] for x in rows)
         if pending:
             st.subheader("待分配队列 · 按等待时长")
             st.dataframe(
-                [{"工单": x["id"], "类别": x["cat"], "已等待": waited(x["ts"]), "申请 UTC": utc(x["ts"])} for x in pending],
+                [{"工单": x["id"], "类别": x["cat"], "自申请起等待": waited(x["ts"]), "申请 UTC": utc(x["ts"])} for x in pending],
                 hide_index=True,
                 use_container_width=True,
             )
-            st.caption("供给恢复后可在此重试，或到经营看板更新排班；更新排班后会自动重试一次。")
+            st.caption("供给恢复后可在此重试，或到经营看板更新排班；更新排班后会自动重试一次。家庭默认没有在线人员，需先补技能并上线。")
+        if seed_pending:
+            st.caption(f"另有 {seed_pending} 张种子工单待分配，不计入上面的业务队列。")
     if not rows:
         st.info("暂无工单")
     active_states = ("pending","assigned","accepted","processing")
     if role == "staff":
+        live_rows = [x for x in rows if not x["seed"]]
         for col,(label,sts) in zip(st.columns(3), [("待接单",("assigned",)),("跟进中",("accepted","processing")),("已完成",("done",))]):
-            col.metric(label,sum(x["state"] in sts for x in rows))
+            col.metric(label,sum(x["state"] in sts for x in live_rows))
+        seed_open = sum(x["seed"] and x["state"] not in ("done", "cancelled") for x in rows)
+        if seed_open:
+            st.caption(f"另有 {seed_open} 张种子工单未完成，不计入上面的业务待接单。")
     if rows:
         ordered = sorted(rows, key=lambda x:(x["state"] not in active_states,x["ts"] if x["state"] in active_states else -x["ts"],x["id"]))
         items = {x["id"]:x for x in ordered}
@@ -518,10 +532,19 @@ def orders():
         with st.container(border=True):
             st.markdown(f'<span class="ticket-status {escape(s)}">{escape(states[s])}</span>',unsafe_allow_html=True)
             st.subheader(f"工单 #{i} · {x['cat']}")
-            matched = "已匹配 " + k.display_name(x["w"]) if x["w"] else "尚未匹配负责人"
+            if x["w"] and x["owner_online"] == 0:
+                matched = "负责人已离线 · " + k.display_name(x["w"])
+            elif x["w"]:
+                matched = "已匹配 " + k.display_name(x["w"])
+            else:
+                matched = "尚未匹配负责人"
             st.caption(f"负责人：{k.display_name(x['w']) or '等待匹配'} ｜ 申请 {utc(x['ts'])}")
-            if s in ("pending", "assigned", "accepted", "processing"):
-                st.info(f"当前状态：{states[s]} ｜ 已等待 {waited(x['ts'])} ｜ {matched}")
+            clock = k.ticket_clock(a, i)
+            st.info(
+                f"当前状态：{states[s]} ｜ 自申请起等待 {waited(clock['applied'])} ｜ 当前状态已停留 {waited(clock['state'])} ｜ {matched}"
+            )
+            if x["w"] and x["owner_online"] == 0:
+                st.warning("负责人已离线。未完成工单应退回待分配，供给恢复后可重试匹配。")
             if s == "pending" and role == "user":
                 st.warning("暂无在线匹配人员，申请已进入队列。可继续等待，或取消本次申请。")
             elif s == "pending":
@@ -598,11 +621,18 @@ def orders():
 
 def dashboard():
     st.subheader("实时调度 · 优先关注等待")
-    waiting={r["state"]:r for r in k.backlog(a)}
-    for col,state,label in zip(st.columns(2),("pending","assigned"),("待分配","待接单")):
-        row=waiting.get(state,{})
-        col.metric(label,row.get("n",0),help="当前全部在办工单，不受滚动窗口限制")
-        col.caption(f"最久自申请起等待 {row.get('oldest',0):.1f} 分钟" if row else "暂无等待")
+    waiting={(r["state"], r["seed"]): r for r in k.backlog(a)}
+    for col, key, label in zip(
+        st.columns(3),
+        (("pending", 0), ("assigned", 0), ("assigned", 1)),
+        ("业务待分配", "业务待接单", "种子待接单"),
+    ):
+        row = waiting.get(key, {})
+        col.metric(label, row.get("n", 0), help="种子工单单独列出，不计入业务待接单和业务等待")
+        col.caption(f"最久自申请起等待 {row.get('oldest', 0):.1f} 分钟" if row else "暂无等待")
+    seed_pending = waiting.get(("pending", 1), {})
+    if seed_pending:
+        st.caption(f"另有种子待分配 {seed_pending['n']} 张，最久自申请起等待 {seed_pending.get('oldest', 0):.1f} 分钟。")
     one,two,three=st.columns(3)
     if one.button("前往工单调度"): go("工单调度",tid=None)
     if two.button("重试待分配"): k.retry(a); st.rerun()
@@ -616,6 +646,7 @@ def dashboard():
     if gap_rows:
         st.subheader("类别供给")
         st.dataframe(gap_rows, hide_index=True, use_container_width=True)
+        st.caption("默认在线覆盖学业、职业、人际关系、自我认知、情感探索和每日灵感。家庭默认没有在线人员，需先补技能并上线，再重试待分配。主类别不等于全部可接类别，请看下方服务类别。")
         if any(row["缺口"] for row in gap_rows):
             st.warning("有类别存在待分配需求，但当前没有在线可接人员。管理员可调整排班或补充技能，保存后系统会自动重试一次。")
     metrics, topics, trend = k.stats(a, days)
@@ -643,6 +674,7 @@ def dashboard():
             )
     st.subheader("实时负荷 · 全部未完成且未取消")
     staff = [dict(x) for x in k.roster(a)]
+    st.caption("默认在线覆盖：A 学业与每日灵感，B 学业，C 学业、自我认知与情感探索，E 职业与人际关系。D 离线表示当前不接新单。家庭默认没有在线人员，需先补技能并上线，再重试。")
     st.dataframe([{"人员":k.display_name(r["name"]),"主类别":r["cat"],"服务类别":r["skills"],"在线状态":"在线" if r["online"] else "离线","最近分配 UTC":utc(r["last"]) if r["last"] else "暂无","在办量":r["n"]} for r in staff],hide_index=True,use_container_width=True)
     if role == "admin":
         if private:
@@ -658,15 +690,18 @@ def dashboard():
                     if st.form_submit_button("创建人员"):
                         k.add_staff(a, name, password, confirm, category)
                         S.newstaff = name
+                        S.schedule_staff = name
                         st.rerun()
         if S.get("newstaff"):
             st.success("已创建人员 " + S.newstaff)
         names = [x["name"] for x in staff]
+        if S.get("schedule_staff") not in names:
+            S.schedule_staff = S.newstaff if S.get("newstaff") in names else names[0]
         w = st.selectbox(
             "排班人员",
             names,
-            index=names.index(S.newstaff) if S.get("newstaff") in names else 0,
             format_func=k.display_name,
+            key="schedule_staff",
         )
 
         if S.get("notice"):
@@ -681,20 +716,20 @@ def dashboard():
         )
         on = st.checkbox("在线", bool(row["online"]), key="on" + w)
         if st.button("更新排班"):
-            before = sum(x["state"] == "pending" for x in k.tickets(a))
             k.configure(a, w, cat, on)
             k.extra(a, w, extra)
+            pending_before_retry = sum(x["state"] == "pending" for x in k.tickets(a))
             k.retry(a)
-            matched = before - sum(x["state"] == "pending" for x in k.tickets(a))
+            matched = pending_before_retry - sum(x["state"] == "pending" for x in k.tickets(a))
             S.notice = (
                 f"{k.display_name(w)} · {cat} · "
-                + ("在线" if on else "离线")
+                + ("在线" if on else "离线，未完成工单已退回待分配")
                 + f" · 已自动重试待分配，新匹配 {matched} 张"
             )
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.5" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.9" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")
@@ -704,14 +739,17 @@ try:
             st.markdown('<div class="login-panel"><h2>进入天机阁</h2><p>选择业务角色，开启星牌探索或进入服务工作台。</p></div>',unsafe_allow_html=True)
             with st.form("login"):
                 name = st.text_input("账号") if private else st.selectbox("演示账号",k.DEMO_ACCOUNTS,format_func=k.display_name)
-                pw = st.text_input("密码", type="password") if private else "Star!2026"
+                pw = st.text_input("密码", type="password") if private or collab else "Star!2026"
                 if st.form_submit_button("进入天机阁",type="primary",use_container_width=True,icon=":material/auto_awesome:"):
                     name = k.resolve_demo_name(name)
                     S.role = k.login(name, pw)
                     S.a = name
                     st.rerun()
             st.caption("演示账号：Nancy · Service Staff-A 至 E · Operations · System Administrator")
-            st.caption("公开演示用同一标签页切换角色，便于课堂展示。每个浏览器会话使用独立内存库，刷新或新开标签页后本次数据可能清空。这能演示权限差异，还不能代替真实多人同时登录和可恢复数据库。")
+            if collab:
+                st.caption("本机协作模式使用文件库。每个浏览器各自登录一个账号，刷新后工单仍在。预置密码均为 Star!2026。通知只出现在本应用侧栏，不会发短信或邮件。")
+            else:
+                st.caption("公开演示用同一标签页切换角色，便于课堂展示。每个浏览器会话使用独立内存库，刷新或新开标签页后本次数据可能清空。本机多人协作请用 STARCARD_COLLAB=1 启动。")
         if private:
             st.caption("课程演示预置密码 Star!2026；请勿使用真实密码。")
             with st.expander("注册普通用户"):
@@ -750,6 +788,20 @@ try:
     st.sidebar.markdown('<div class="sb-brand"><div class="brandmark">✧</div><div><b>赛博星牌</b><small>CYBER STAR CARD</small></div></div>',unsafe_allow_html=True)
     role_label={"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}[role]
     st.sidebar.markdown(f'<div class="identity"><i></i><div><b>{escape(k.display_name(a))}</b><small>{role_label}</small></div></div>',unsafe_allow_html=True)
+    rows = k.notices(a)
+    unread = sum(not row["seen"] for row in rows)
+    title = f"通知 · {unread} 条未读" if unread else "通知"
+    with st.sidebar.expander(title, expanded=bool(unread)):
+        if not rows:
+            st.caption("暂无通知")
+        for row in rows[:12]:
+            mark = "未读 · " if not row["seen"] else ""
+            st.caption(mark + row["body"])
+        if unread and st.button("全部标为已读", key="read_notices"):
+            k.read_notices(a)
+            st.rerun()
+        if collab and st.button("刷新通知", key="refresh_notices"):
+            st.rerun()
     page = S.get("page", next(iter(nav)))
     for p in nav:
         if st.sidebar.button(
@@ -767,10 +819,12 @@ try:
             key=f"handoff_{a}_{S.get('tid')}",format_func=k.display_name)
         if recommended in options: st.sidebar.caption(f"当前工单负责人：{k.display_name(recommended)}")
         if st.sidebar.button("切换角色并保留当前工单",use_container_width=True):
-            db=S["_db"]; tid=S.get("tid")
+            db=S.get("_db"); tid=S.get("tid")
             newrole=k.login(target,"Star!2026")
             allowed={t["id"]:t for t in k.tickets(target)}
-            S.clear(); S.update(_db=db,a=target,role=newrole,_intro_seen=True)
+            S.clear(); S.update(a=target,role=newrole,_intro_seen=True)
+            if db is not None:
+                S["_db"]=db
             if tid in allowed:
                 S.tid=tid
                 S.page="我的工单" if newrole=="user" else "服务工作台" if newrole=="staff" else "工单调度"
@@ -780,13 +834,22 @@ try:
                     S.journey_report=room["r"]
             st.rerun()
     if st.sidebar.button("退出登录"):
-        db=S["_db"]
+        db=S.get("_db")
         S.clear()
-        S["_db"]=db
+        if db is not None:
+            S["_db"]=db
         S["_intro_seen"]=True
         st.rerun()
     page = S.get("page", next(iter(nav)))
     page_header(page)
+    if collab:
+        @st.fragment(run_every=8)
+        def live_notices():
+            fresh = k.notices(a)
+            pending = [row for row in fresh if not row["seen"]]
+            if pending:
+                st.info("未读通知：" + pending[0]["body"])
+        live_notices()
     nav[page]()
 except ValueError as e:
     st.warning(str(e))
