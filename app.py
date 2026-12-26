@@ -16,7 +16,7 @@ else:
     if "_db" not in st.session_state:
         st.session_state["_db"]=sqlite3.connect(":memory:",check_same_thread=False)
     private=cloud_config.configure(settings,st.session_state["_db"])
-import panels, datetime as dt, ast
+import panels, datetime as dt
 from html import escape
 from pathlib import Path
 import streamlit as st
@@ -158,7 +158,7 @@ def progress():
 
 def home():
     card=e.daily(k.deck,a)
-    st.caption("星象大厅 · DAILY CONSTELLATION · V3.11" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
+    st.caption("星象大厅 · DAILY CONSTELLATION · V3.12" + (" · 请选择合成示例，勿记录真实隐私" if not private else ""))
     left,right=st.columns([1,1.15],gap="large")
     with left:
         st.markdown(f'<div class="daily-star"><span>✦ 今日星牌 · {escape(e.family(card))}</span><div class="daily-symbol">{CARD_SYMBOLS[card]}</div><h2>{escape(card)}</h2><p>{escape(k.deck[card])}</p><small>{escape(e.ACTIONS[card])}</small></div>',unsafe_allow_html=True)
@@ -416,7 +416,17 @@ def chat():
             cat = st.selectbox("类别", k.cats, index=k.cats.index(suggested), key=f"apply_cat_{c}_{suggested}")
             summaries = k.topic_summaries(cat)
             with st.form(f"human{c}", clear_on_submit=True):
-                s = st.text_area("仅向本单负责人提供以下文字", value=summaries[0], max_chars=300) if private else st.selectbox("授权摘要", summaries, key=f"apply_summary_{c}_{cat}")
+                if private:
+                    s = st.text_area(
+                        "仅向本单负责人提供以下文字",
+                        value=k.apply_summary_default(context, cat, True),
+                        max_chars=300,
+                        key=f"apply_private_{c}_{cat}_{int(bool(context['summary']))}",
+                    )
+                    if context["summary"]:
+                        st.caption("已带入本次授权给 AI 的摘要，可按需修改后再单独授权给人工。")
+                else:
+                    s = st.selectbox("授权摘要", summaries, key=f"apply_summary_{c}_{cat}")
                 for note in k.consistency_notes(context["suggested"], cat, s if isinstance(s, str) else ""):
                     st.warning(note + " 仍可继续提交，摘要也可以改。")
                 hints = []
@@ -427,6 +437,8 @@ def chat():
                 if context["suggested"]:
                     source = "和".join(hints) if hints else "当前话题"
                     st.caption(f"已参考{source}，预选「{context['suggested']}」。类别与话题不一致时会提示，不会直接拦截。")
+                if context["topic"] and context["inferred"] and context["topic"] != context["inferred"]:
+                    st.caption(f"报告主题是「{context['topic']}」，最近对话更接近「{context['inferred']}」。继续学业主链并交给 Service Staff-B 时，请把类别改回「学业」。")
                 ok = st.checkbox("我单独授权人工服务读取上述摘要")
                 if st.form_submit_button("确认申请",type="primary",use_container_width=True):
                     if not ok or not str(s).strip():
@@ -457,15 +469,15 @@ def waited(ts):
 role_names={"user":"用户","staff":"服务人员","ops":"运营","admin":"管理员"}
 
 def reason_label(reason):
-    if not reason or "排序 " not in reason:
-        return actions.get(reason,reason or "")
-    head,raw=reason.split("排序 ",1)
-    try:
-        candidates=ast.literal_eval(raw)
-        ranking="、".join(f"{k.display_name(name)}（{load} 单，{utc(last) if last else '未分配过'}）" for name,load,last in candidates)
-        return head+"排序："+ranking
-    except (ValueError,TypeError,SyntaxError):
-        return reason
+    parsed = k.split_assign_reason(reason)
+    if not parsed:
+        return actions.get(reason, reason or "") if reason else ""
+    head, candidates, suffix = parsed
+    ranking = "、".join(
+        f"{k.display_name(name)}（{load} 单，{utc(last) if last else '未分配过'}）"
+        for name, load, last in candidates
+    )
+    return head + "排序：" + ranking + suffix
 
 def show_timeline(i):
     with st.expander("流转时间线",expanded=True):
@@ -754,7 +766,7 @@ def dashboard():
             st.rerun()
 
 
-st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.11" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
+st.caption("✦ 赛博天机阁 · CYBER STAR CARD · V3.12" + (" · 在线模型" if k.is_online() else " · 离线模拟"))
 try:
     if "a" not in S:
         left,right=st.columns([1.27,1],gap="large",vertical_alignment="center")

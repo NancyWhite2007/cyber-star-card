@@ -176,7 +176,54 @@ class Journey(unittest.TestCase):
             self.assertIsNone(moved["reply"])
             self.assertIsNone(moved["followup"])
             self.assertIsNone(moved["followup_reply"])
-            self.assertIn("已清空原反馈和追问", k.timeline("ops",ticket)[-1]["reason"])
+            reason=k.timeline("ops",ticket)[-1]["reason"]
+            self.assertIn("已清空原反馈和追问", reason)
+            parsed=k.split_assign_reason(reason)
+            self.assertIsNotNone(parsed)
+            self.assertTrue(parsed[1])
+            self.assertEqual(parsed[2], " · 已清空原反馈和追问")
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_release_and_reassign_notices_settle(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            ticket=k.apply("luna",k.room("luna"),"学业","希望制定一份复习计划",True)
+            worker=next(item for item in k.tickets("luna") if item["id"]==ticket)["w"]
+            k.configure("admin",worker,"学业",0)
+            self.assertTrue(any(n["kind"]=="released" and n["t"]==ticket and not n["seen"] for n in k.notices(worker)))
+            k.configure("admin",worker,"学业",1)
+            k.retry("ops")
+            moved=next(item for item in k.tickets("luna") if item["id"]==ticket)
+            self.assertEqual(moved["state"],"assigned")
+            self.assertFalse(any(n["kind"]=="released" and n["t"]==ticket and not n["seen"] for n in k.notices(worker)))
+            current=moved["w"]
+            other=next(name for name in "ABC" if name!=current)
+            k.change(current,ticket,"accept")
+            k.change(current,ticket,"process","先列清单")
+            k.dispatch("ops",ticket,other)
+            self.assertTrue(any(n["kind"]=="reassigned" and n["t"]==ticket and not n["seen"] for n in k.notices(current)))
+            k.change(other,ticket,"accept")
+            self.assertFalse(any(n["kind"]=="reassigned" and n["t"]==ticket and not n["seen"] for n in k.notices(current)))
+        finally:
+            cloud.session.reset(token)
+            db.close()
+
+    def test_private_apply_keeps_authorized_summary(self):
+        db=sqlite3.connect(":memory:")
+        token=cloud.session.set((db,{}))
+        try:
+            k.init()
+            drawn=k.draw("luna","学业","如何规划复习？")
+            body=k.generate("luna",drawn)
+            k.save("luna",drawn["id"],body)
+            room=k.room("luna",drawn["id"],"希望按课程列出本周复习顺序")
+            context=k.service_context("luna",room)
+            self.assertEqual(k.apply_summary_default(context,"学业",True),"希望按课程列出本周复习顺序")
+            self.assertEqual(k.apply_summary_default(context,"人际关系",False),"希望改善一次沟通")
         finally:
             cloud.session.reset(token)
             db.close()
@@ -240,6 +287,7 @@ class Journey(unittest.TestCase):
         self.assertIn("沟通不顺利",replies[1][0])
         self.assertEqual(next(x for x in a.selectbox if x.label=="类别").value, "人际关系")
         self.assertTrue(all("复习" not in option for option in next(x for x in a.selectbox if x.label=="授权摘要").options))
+        self.assertTrue(any("改回「学业」" in (c.value or "") for c in a.caption))
         choose("类别","学业")
         next(x for x in a.checkbox if "单独授权" in x.label).check()
         click("确认申请")

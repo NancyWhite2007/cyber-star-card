@@ -1,6 +1,6 @@
 import cloud_config as cloud
 import upgrade
-import sqlite3, time, secrets, hashlib, hmac, os, json, re
+import sqlite3, time, secrets, hashlib, hmac, os, json, re, ast
 from contextlib import contextmanager
 import requests
 import exploration as e
@@ -214,6 +214,30 @@ def topic_summaries(cat):
     return list(TOPIC_SUMMARY_OPTIONS.get(cat) or TOPIC_SUMMARY_OPTIONS["学业"])
 
 
+def apply_summary_default(context, cat, private=False):
+    if private and context.get("summary"):
+        return context["summary"]
+    return topic_summaries(cat)[0]
+
+
+def split_assign_reason(reason):
+    if not reason or "排序 " not in reason:
+        return None
+    head, raw = reason.split("排序 ", 1)
+    suffix = ""
+    if "] · " in raw:
+        body, extra = raw.split("] · ", 1)
+        raw = body + "]"
+        suffix = " · " + extra
+    try:
+        candidates = ast.literal_eval(raw)
+    except (ValueError, TypeError, SyntaxError):
+        return None
+    if not isinstance(candidates, list):
+        return None
+    return head, candidates, suffix
+
+
 def service_context(a, c):
     with tx() as d:
         room = own(d, a, c)
@@ -376,8 +400,12 @@ def _notice_stale(kind, ticket, user):
         return rated or state == "cancelled"
     if kind in ("pending", "queued"):
         return state != "pending"
-    if kind in ("cancelled", "released", "reassigned"):
-        return state in ("done", "cancelled") or (kind == "reassigned" and worker == user)
+    if kind == "released":
+        return state != "pending"
+    if kind == "reassigned":
+        return state != "assigned" or worker == user
+    if kind == "cancelled":
+        return False
     return False
 
 
@@ -873,7 +901,7 @@ def _assign(d, a, t, w=None):
     )
     why = why + (" · 已清空原反馈和追问" if row["w"] else "")
     _log(d, t, a, "转派" if row["w"] else "派单", row["w"], w, why)
-    _settle(d, t, ("pending", "queued", "assigned", "matched", "accepted", "replied", "followup", "answered"))
+    _settle(d, t, ("pending", "queued", "assigned", "matched", "accepted", "replied", "followup", "answered", "released", "reassigned"))
     if row["w"] and row["w"] != w:
         _notice(d, row["w"], "reassigned", t, f"工单 #{t} 已转给其他服务人员")
     _notice(d, w, "assigned", t, f"工单 #{t} 已分配给你，请接单")
@@ -1089,6 +1117,7 @@ def change(a, t, action, value=None, note=None):
             )
             _settle(d, t, ("assigned",), (a,))
             _settle(d, t, ("matched",), (x["u"],))
+            _settle(d, t, ("reassigned", "released"))
             _notice(d, x["u"], "accepted", t, f"工单 #{t} 服务人员已接单")
         elif action == "process":
             check(state == "accepted" and value and value.strip())
